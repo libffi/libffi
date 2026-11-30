@@ -603,6 +603,8 @@ jobs:
           # marshalling regression in testsuite/libffi.call/many_small_structs.c.
           - runner: ubuntu-latest
             HOST: hppa-linux-gnu
+          - runner: ubuntu-latest
+            HOST: loongarch64-linux-gnu
     steps:
       - uses: actions/checkout@v4
 
