@@ -72,7 +72,7 @@ typedef struct call_builder
   int used_float;
   size_t *used_stack;	    /* Stack pointer.  */
   size_t *stack;	    /* Place for arguments pass by reference.  */
-  size_t next_struct_area;  /* Offset for arguments pass by reference.  */
+  size_t struct_area_used;  /* Number of bytes used in the place above.  */
 } call_builder;
 
 /* Integer (not pointer) less than ABI GRLEN.  */
@@ -274,12 +274,16 @@ static void *
 allocate_and_copy_struct_to_stack (call_builder *cb, void *data,
 				   ffi_type *type)
 {
-  size_t dest = cb->next_struct_area - type->size;
+  char *dest = (char *) cb->stack + cb->struct_area_used;
 
-  dest = FFI_ALIGN_DOWN (dest, type->alignment);
-  cb->next_struct_area = dest;
+  /* Round the address instead of the offset: $sp is only guaranteed to be
+     16-byte aligned, thus aligning the offset alone is not enough for an
+     alignment above 16.  */
+  dest = (char *) FFI_ALIGN (dest, type->alignment);
+  FFI_ASSERT (dest + type->size <= (char *) cb->aregs);
+  cb->struct_area_used = (size_t) (dest + type->size - (char *) cb->stack);
 
-  return memcpy ((char *)cb->stack + dest, data, type->size);
+  return memcpy (dest, data, type->size);
 }
 
 /* Adds an argument to a call, or a not by reference return value.  */
@@ -321,8 +325,7 @@ marshal (call_builder *cb, ffi_type *type, int var, void *data)
   if (type->size > 2 * __SIZEOF_POINTER__)
     /* Pass by reference.  */
     {
-      allocate_and_copy_struct_to_stack (cb, data, type);
-      data = (char *)cb->stack + cb->next_struct_area;
+      data = allocate_and_copy_struct_to_stack (cb, data, type);
       marshal_atom (cb, FFI_TYPE_POINTER, &data);
     }
   else if (IS_INT (type->type) || type->type == FFI_TYPE_POINTER)
@@ -435,10 +438,29 @@ passed_by_ref (call_builder *cb, ffi_type *type, int var)
   return type->size > 2 * __SIZEOF_POINTER__;
 }
 
+static void
+prep_cif_bytes (ffi_cif *cif)
+{
+  unsigned short struct_max_align = STKALIGN;
+  for (int i = 0; i < cif->nargs; i++)
+    if (cif->arg_types[i]->size > 2 * __SIZEOF_POINTER__
+	&& struct_max_align < cif->arg_types[i]->alignment)
+      struct_max_align = cif->arg_types[i]->alignment;
+
+  /* The current cif->bytes is estimated by ffi_prep_cif_core, which takes
+     the padding to align the offsets of the struct arguments into account.
+     But we need to align the addresses of them, so we'll need to skip at
+     most the (maximum alignment - STKALIGN) bytes to align the start of the
+     first struct with this maximum alignment correctly.  */
+  cif->bytes = (unsigned) FFI_ALIGN (cif->bytes + struct_max_align - STKALIGN,
+				     STKALIGN);
+}
+
 /* Perform machine dependent cif processing.  */
 ffi_status
 ffi_prep_cif_machdep (ffi_cif *cif)
 {
+  prep_cif_bytes (cif);
   cif->loongarch_nfixedargs = cif->nargs;
   return FFI_OK;
 }
@@ -449,6 +471,7 @@ ffi_status
 ffi_prep_cif_machdep_var (ffi_cif *cif, unsigned int nfixedargs,
 			  unsigned int ntotalargs)
 {
+  prep_cif_bytes (cif);
   cif->loongarch_nfixedargs = nfixedargs;
   return FFI_OK;
 }
@@ -461,7 +484,7 @@ static void
 ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
 	      void *closure)
 {
-  size_t arg_bytes = FFI_ALIGN (cif->bytes, STKALIGN);
+  size_t arg_bytes = cif->bytes;
 
   /* This is a conservative estimate, assuming a complex return value and
      that all remaining arguments are long long / __int128 */
@@ -477,7 +500,8 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
      than the argument region, so we need to allocate the frame and the
      return value after the arguments in a single allocation.  */
   size_t alloc_base;
-  /* Argument region must be 16-byte aligned in LP64 ABIs.  */
+  /* Argument region (i.e. the $sp when the callee starts) must be 16-byte
+     aligned in all LoongArch ABIs.  */
   if (_Alignof(max_align_t) >= STKALIGN)
     /* Since sizeof long double is normally 16, the compiler will
        guarantee alloca alignment to at least that much.  */
@@ -493,7 +517,7 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
   cb.aregs = (call_context *) (alloc_base + extra_bytes + rval_bytes + arg_bytes);
   cb.used_stack = (size_t *)((char *) alloc_base);
   cb.stack = (size_t *)((char *) alloc_base + extra_bytes + rval_bytes);
-  cb.next_struct_area = arg_bytes;
+  cb.struct_area_used = 0;
 
   int return_by_ref = passed_by_ref (&cb, cif->rtype, 0);
   if (return_by_ref)
