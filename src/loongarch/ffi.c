@@ -471,7 +471,7 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
   size_t rval_bytes = 0;
   if (rvalue == NULL && cif->rtype->size > 2 * __SIZEOF_POINTER__)
     rval_bytes = FFI_ALIGN (cif->rtype->size, STKALIGN);
-  size_t alloc_size = arg_bytes + extra_bytes + rval_bytes + sizeof (call_context);
+  size_t alloc_size = extra_bytes + rval_bytes + arg_bytes + sizeof (call_context);
 
   /* The assembly code will deallocate all stack data at lower addresses
      than the argument region, so we need to allocate the frame and the
@@ -486,11 +486,11 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
     alloc_base = FFI_ALIGN (alloca (alloc_size + STKALIGN - 1), STKALIGN);
 
   if (rval_bytes)
-    rvalue = (void *) (alloc_base + arg_bytes);
+    rvalue = (void *) (alloc_base + extra_bytes);
 
   call_builder cb;
   cb.used_float = cb.used_integer = 0;
-  cb.aregs = (call_context *) (alloc_base + arg_bytes + extra_bytes + rval_bytes);
+  cb.aregs = (call_context *) (alloc_base + extra_bytes + rval_bytes + arg_bytes);
   cb.used_stack = (size_t *)((char *) alloc_base);
   cb.stack = (size_t *)((char *) alloc_base + extra_bytes + rval_bytes);
   cb.next_struct_area = arg_bytes;
