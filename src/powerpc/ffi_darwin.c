@@ -617,11 +617,15 @@ static void
 darwin_adjust_aggregate_sizes (ffi_type *s)
 {
   int i;
+  size_t size = 0;
 
   if (s->type != FFI_TYPE_STRUCT)
     return;
 
-  s->size = 0;
+  /* S may already be laid out and in use by other cifs, whose ffi_call
+     and closures read S->size at call time, possibly in another thread.
+     Accumulate the layout in locals and store it once, so that S never
+     holds a partial value.  */
   for (i = 0; s->elements[i] != NULL; i++)
     {
       ffi_type *p;
@@ -645,10 +649,10 @@ darwin_adjust_aggregate_sizes (ffi_type *s)
 	align = 4;
 #endif
       /* Pad, if necessary, before adding the current item.  */
-      s->size = FFI_ALIGN(s->size, align) + p->size;
+      size = FFI_ALIGN(size, align) + p->size;
     }
-  
-  s->size = FFI_ALIGN(s->size, s->alignment);
+
+  s->size = FFI_ALIGN(size, s->alignment);
   
   /* This should not be necessary on m64, but harmless.  */
   if (s->elements[0]->type == FFI_TYPE_UINT64
@@ -668,11 +672,15 @@ aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member)
 {
   int i, nested_first_member=0, final_align, rc=0;
   int first_member_align=0, member_align=1;
+  size_t size = 0;
 
   if (s->type != FFI_TYPE_STRUCT)
     return 0;
 
-  s->size = 0;
+  /* S may already be laid out and in use by other cifs, whose ffi_call
+     and closures read S->size at call time, possibly in another thread.
+     Accumulate the layout in locals and store it once, so that S never
+     holds a partial value.  */
   for (i = 0; s->elements[i] != NULL; i++)
     {
       ffi_type p;
@@ -691,7 +699,7 @@ aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member)
         align = 4;
       if (align > member_align)
         member_align = align;
-      s->size = FFI_ALIGN(s->size, align) + p.size;
+      size = FFI_ALIGN(size, align) + p.size;
     }
 
   /* Recompute the alignment from the members, as done for the size: S may be
@@ -699,21 +707,21 @@ aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member)
      last laid out as an outer-most type or first member, which must not leak
      into its layout as a later member (or into that of its enclosing type).
      For the same reason the first member is tested via its adjusted copy.  */
-  s->alignment = member_align;
-  final_align=s->alignment;
+  final_align = member_align;
   if ((s->elements[0]->type == FFI_TYPE_UINT64
           || s->elements[0]->type == FFI_TYPE_SINT64
           || s->elements[0]->type == FFI_TYPE_DOUBLE
           || first_member_align == 8 || nested_first_member)) {
-      final_align = s->alignment > 8 ? s->alignment : 8;
+      final_align = member_align > 8 ? member_align : 8;
       rc=1;
       /* still use the adjusted alignment to calculate tail padding, but don't adjust the types alignment if
          we aren't in the recursive first position */
       if (outer_most_type_or_first_member)
-        s->alignment=final_align;
+        member_align = final_align;
   }
 
-  s->size = FFI_ALIGN(s->size, final_align);
+  s->alignment = member_align;
+  s->size = FFI_ALIGN(size, final_align);
   return rc;
 }
 
@@ -1288,27 +1296,17 @@ ffi_closure_helper_common (ffi_cif* cif,
 
   if (cif->rtype->type == FFI_TYPE_STRUCT)
     {
-#if defined(POWERPC_DARWIN64)
-      if (!darwin64_struct_ret_by_value_p (cif->rtype))
+      /* Use the return convention that ffi_prep_cif_machdep chose for this
+	 cif instead of deciding again from cif->rtype, which may be shared
+	 with another cif that is being prepared.  */
+      if (cif->flags & FLAG_RETVAL_REFERENCE)
 	{
-    	  /* Won't fit into the regs - return by ref.  */
+	  /* Won't fit into the regs - return by ref.  */
 	  rvalue = (void *) *pgr;
 	  pgr++;
 	}
       else
 	struct_ret_by_value = 1;
-#elif defined(DARWIN_PPC)
-      if (cif->rtype->size > 4)
-	{
-	  rvalue = (void *) *pgr;
-	  pgr++;
-	}
-      else
-	struct_ret_by_value = 1;
-#else /* assume we return by ref.  */
-      rvalue = (void *) *pgr;
-      pgr++;
-#endif
     }
 
   i = 0;
