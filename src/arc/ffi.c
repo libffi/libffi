@@ -438,8 +438,14 @@ ffi_closure_inner (ffi_cif *cif,
       rvalue = alloca(cif->rtype->size);
 
     for (i = 0; i < cif->nargs; i++) {
-      avalue[i] = unmarshal(&cb, cif->arg_types[i], 1, ptr);
-      ptr += cif->arg_types[i]->size;
+      ffi_type *ty = cif->arg_types[i];
+
+      /* Lay the copies out the way ffi_prep_cif_core sized cif->bytes:
+         each one aligned for its type and padded to whole words, as
+         unmarshal() stores small structs a word at a time.  */
+      ptr = astorage + FFI_ALIGN (ptr - astorage, ty->alignment);
+      avalue[i] = unmarshal(&cb, ty, 1, ptr);
+      ptr += FFI_ALIGN (ty->size, sizeof(size_t));
     }
 
     fun (cif, rvalue, avalue, user_data);
