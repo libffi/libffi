@@ -45,7 +45,7 @@ ffi_prep_args (void *stack, extended_cif *ecif)
   argp = stack;
 
   if (
-#ifdef __MINT__
+#if defined(__MINT__) && (FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE)
       (ecif->cif->rtype->type == FFI_TYPE_LONGDOUBLE) ||
 #endif
       (((ecif->cif->rtype->type == FFI_TYPE_STRUCT)
@@ -363,7 +363,7 @@ ffi_prep_closure_loc (ffi_closure* closure,
   *(unsigned short *)(closure->tramp + 6) = 0x4ef9;
 
   if (
-#ifdef __MINT__
+#if defined(__MINT__) && (FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE)
       (cif->rtype->type == FFI_TYPE_LONGDOUBLE) ||
 #endif
       (((cif->rtype->type == FFI_TYPE_STRUCT)
