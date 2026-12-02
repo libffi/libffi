@@ -249,18 +249,28 @@ unmarshal_atom (call_builder *cb, int type, void *data)
 
   switch (type)
     {
+    /* Store each integer at its own width: DATA may point into the middle
+       of a struct, so a full-register store could run past its end.  */
     case FFI_TYPE_UINT8:
     case FFI_TYPE_SINT8:
+      *(uint8_t *) data = value;
+      break;
     case FFI_TYPE_UINT16:
     case FFI_TYPE_SINT16:
+      *(uint16_t *) data = value;
+      break;
     case FFI_TYPE_UINT32:
     case FFI_TYPE_SINT32:
+      *(uint32_t *) data = value;
+      break;
 #if __SIZEOF_POINTER__ == 8
     case FFI_TYPE_UINT64:
     case FFI_TYPE_SINT64:
+      *(uint64_t *) data = value;
+      break;
 #endif
     case FFI_TYPE_POINTER:
-      *(ffi_arg *)data = value;
+      *(size_t *) data = value;
       break;
     default:
       FFI_ASSERT (0);
@@ -397,7 +407,12 @@ unmarshal (call_builder *cb, ffi_type *type, int var, void *data)
     }
   else if (IS_INT (type->type) || type->type == FFI_TYPE_POINTER)
     {
-      unmarshal_atom (cb, type->type, data);
+      /* A scalar integer has a whole slot of its own (a closure
+	 argument's storage, or a result at least as wide as ffi_arg), so
+	 store the full register as this port always has: closure handlers
+	 may read a narrow argument as an ffi_arg.  Only members of a
+	 struct passed as elements must be stored at their own width.  */
+      unmarshal_atom (cb, FFI_TYPE_POINTER, data);
       return data;
     }
   else
@@ -532,7 +547,32 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
 
   cb.used_float = cb.used_integer = 0;
   if (!return_by_ref && rvalue && cif->rtype->type != FFI_TYPE_VOID)
-    unmarshal (&cb, cif->rtype, 0, rvalue);
+    {
+      if (IS_INT (cif->rtype->type)
+	  && cif->rtype->size < sizeof (ffi_arg))
+	{
+	  /* Integer types smaller than ffi_arg need to be extended.  */
+	  switch (cif->rtype->type)
+	    {
+	    case FFI_TYPE_SINT8:
+	    case FFI_TYPE_SINT16:
+	    case FFI_TYPE_SINT32:
+	      unmarshal_atom (&cb, (sizeof (ffi_arg) > 4
+				    ? FFI_TYPE_SINT64 : FFI_TYPE_SINT32),
+			      rvalue);
+	      break;
+	    case FFI_TYPE_UINT8:
+	    case FFI_TYPE_UINT16:
+	    case FFI_TYPE_UINT32:
+	      unmarshal_atom (&cb, (sizeof (ffi_arg) > 4
+				    ? FFI_TYPE_UINT64 : FFI_TYPE_UINT32),
+			      rvalue);
+	      break;
+	    }
+	}
+      else
+	unmarshal (&cb, cif->rtype, 0, rvalue);
+    }
 }
 
 void
