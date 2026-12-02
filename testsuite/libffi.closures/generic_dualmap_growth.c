@@ -1,0 +1,127 @@
+/* Area: closure allocation (dual-mapped temporary file)
+   Purpose: When writable and executable memory is refused and static
+	    trampolines are not in use, closures come from a temporary file
+	    mapped twice.  Released segments used to leave holes in that
+	    file that were never reused, so creating and freeing closures
+	    in bursts grew it without bound, and on 32-bit hosts the file
+	    offset eventually wrapped onto live closures.  Check that the file stops growing.
+   PR: none  */
+
+/* { dg-do run { target *-*-linux* } } */
+/* { dg-options "-Wl,--export-dynamic" { target *-*-linux* } } */
+
+#define _GNU_SOURCE 1
+#include "ffitest.h"
+
+#if defined(__GLIBC__)
+
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define BATCH 5000
+#define ROUNDS 20
+
+typedef void *(*mmap_fn) (void *, size_t, int, int, int, off_t);
+static mmap_fn real_mmap;
+
+/* Model a W^X policy: refuse writable and executable mappings.  */
+void *
+mmap (void *addr, size_t length, int prot, int flags, int fd, off_t offset)
+{
+  if ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC))
+    {
+      errno = EPERM;
+      return MAP_FAILED;
+    }
+  if (real_mmap == NULL)
+    real_mmap = (mmap_fn) dlsym (RTLD_NEXT, "mmap");
+  return real_mmap (addr, length, prot, flags, fd, offset);
+}
+
+/* Size of libffi's closure file, or 0 if it does not use one.  */
+static off_t
+closure_file_size (void)
+{
+  char path[64], target[256];
+  struct stat st;
+  off_t size = 0;
+  ssize_t n;
+  int fd;
+
+  for (fd = 3; fd < 1024; fd++)
+    {
+      snprintf (path, sizeof (path), "/proc/self/fd/%d", fd);
+      n = readlink (path, target, sizeof (target) - 1);
+      if (n <= 0)
+	continue;
+      target[n] = '\0';
+      if ((strstr (target, "memfd:libffi") != NULL
+	   || strstr (target, "/ffi") != NULL)
+	  && fstat (fd, &st) == 0 && st.st_size > size)
+	size = st.st_size;
+    }
+  return size;
+}
+
+static void
+handler (ffi_cif *cif __UNUSED__, void *resp, void **args __UNUSED__,
+	 void *userdata)
+{
+  *(ffi_arg *) resp = (ffi_arg) (uintptr_t) userdata;
+}
+
+static ffi_closure *closures[BATCH];
+static void *codes[BATCH];
+
+int
+main (void)
+{
+  ffi_cif cif;
+  off_t first = 0;
+  int round, i;
+
+  CHECK (ffi_prep_cif (&cif, FFI_DEFAULT_ABI, 0, &ffi_type_sint, NULL)
+	 == FFI_OK);
+
+  for (round = 0; round < ROUNDS; round++)
+    {
+      for (i = 0; i < BATCH; i++)
+	{
+	  closures[i] = ffi_closure_alloc (sizeof (ffi_closure), &codes[i]);
+	  CHECK (closures[i] != NULL);
+	  CHECK (ffi_prep_closure_loc (closures[i], &cif, handler,
+				       (void *) (uintptr_t) i, codes[i])
+		 == FFI_OK);
+	}
+      for (i = 0; i < BATCH; i += 97)
+	CHECK (((int (*)(void)) codes[i]) () == i);
+      for (i = 0; i < BATCH; i++)
+	ffi_closure_free (closures[i]);
+      if (round == 0)
+	first = closure_file_size ();
+    }
+
+  /* The file may only hold the peak closure footprint.  */
+  CHECK (closure_file_size () <= first);
+
+  printf ("dual map growth ok\n");
+  exit (0);
+}
+
+#else
+
+int
+main (void)
+{
+  printf ("dual map growth ok\n");
+  exit (0);
+}
+
+#endif
+
+/* { dg-output "dual map growth ok" } */

@@ -860,7 +860,7 @@ open_temp_exec_file (void)
    Failure to allocate the space will cause SIGBUS to be thrown when
    the mapping is subsequently written to.  */
 static int
-allocate_space (int fd, off_t len)
+allocate_space (int fd, off_t offset, off_t len)
 {
   static long page_size;
 
@@ -876,8 +876,11 @@ allocate_space (int fd, off_t len)
   while (len > 0)
     {
       off_t to_write = (len < page_size) ? len : page_size;
-      if (write (fd, buf, to_write) < to_write)
+      /* Write at OFFSET rather than at the file position, which a failed
+	 mapping that truncated the file back would have left behind.  */
+      if (pwrite (fd, buf, to_write, offset) < to_write)
         return -1;
+      offset += to_write;
       len -= to_write;
     }
 
@@ -918,9 +921,17 @@ dlmmap_locked (void *start, size_t length, int prot, int flags, off_t offset)
 	}
     }
 
+  /* Refuse a chunk whose end would wrap execsize around or could not be
+     represented as a file offset: it would be mapped on top of chunks
+     still in use.  */
+  if (length > MAX_SIZE_T - execsize
+      || (off_t) (execsize + length) < 0
+      || (size_t) (off_t) (execsize + length) != execsize + length)
+    return MFAIL;
+
   offset = execsize;
 
-  if (allocate_space (execfd, length))
+  if (allocate_space (execfd, offset, length))
     return MFAIL;
 
   flags &= ~(MAP_PRIVATE | MAP_ANONYMOUS);
@@ -1047,26 +1058,23 @@ dlmmap (void *start, size_t length, int prot,
   return ptr;
 }
 
-/* Release memory at the given address, as well as the corresponding
-   executable page if it's separate.  */
+/* Release memory at the given address, unless it is one of the views of
+   the temporary exec file.  */
 static int
 dlmunmap (void *start, size_t length)
 {
-  /* We don't bother decreasing execsize or truncating the file, since
-     we can't quite tell whether we're unmapping the end of the file.
-     We don't expect frequent deallocation anyway.  If we did, we
-     could locate pages in the file by writing to the pages being
-     deallocated and checking that the file contents change.
-     Yuck.  */
   msegmentptr seg = segment_holding (gm, start);
-  void *code;
 
-  if (seg && (code = add_segment_exec_offset (start, seg)) != start)
-    {
-      int ret = munmap (code, length);
-      if (ret)
-	return ret;
-    }
+  /* dlmmap_locked takes every new chunk at the end of the file and does
+     not know which ranges of it are unused, so a released chunk would
+     leave a hole in the file that is never reused: a process that
+     creates and frees closures in bursts would grow the file without
+     bound, and on 32-bit hosts execsize would eventually wrap and map new
+     chunks over live closures.  Keep such segments instead, as dlmalloc
+     does when munmap fails; the file then never grows past the peak
+     closure footprint.  */
+  if (seg && seg->exec_offset != 0)
+    return -1;
 
   return munmap (start, length);
 }
