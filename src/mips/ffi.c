@@ -56,6 +56,18 @@
 #endif
 
 #ifdef FFI_MIPS_N32
+/* The code below takes FFI_TYPE_LONGDOUBLE to be the 128-bit long
+   double, which occupies two doublewords.  Not every host that has the
+   type code has that type: on FreeBSD long double is a plain double,
+   and is passed and returned like one.  */
+static int
+n32_fp_type (const ffi_type *t)
+{
+  if (t->type == FFI_TYPE_LONGDOUBLE && t->size == sizeof (double))
+    return FFI_TYPE_DOUBLE;
+  return t->type;
+}
+
 #define FIX_ARGP \
 FFI_ASSERT(argp <= &stack[bytes]); \
 if (argp == &stack[bytes]) \
@@ -104,7 +116,8 @@ static void ffi_prep_args(char *stack,
      on the stack. We reorder stuff on the stack here to 
      support this easily. */
   /* if ret is _Complex long double, args reg shift2, and a0 should holds pointer to rvalue */
-  if (ecif->cif->rtype->type == FFI_TYPE_COMPLEX && ecif->cif->rtype->elements[0]->type == FFI_TYPE_LONGDOUBLE)
+  if (ecif->cif->rtype->type == FFI_TYPE_COMPLEX
+      && n32_fp_type (ecif->cif->rtype->elements[0]) == FFI_TYPE_LONGDOUBLE)
     {
       if (bytes + 16 > 8 * sizeof(ffi_arg))
         argp = &stack[bytes - (8 * sizeof(ffi_arg))];
@@ -570,12 +583,12 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
       {
 	ffi_type *t = cif->arg_types[index];
 
-	switch (t->type)
+	switch (n32_fp_type (t))
 	  {
 	  case FFI_TYPE_FLOAT:
 	  case FFI_TYPE_DOUBLE:
 	    if (!soft_float && index < nfixedargs)
-              cif->flags += t->type << (arg_reg * FFI_FLAG_BITS);
+              cif->flags += n32_fp_type (t) << (arg_reg * FFI_FLAG_BITS);
 	    arg_reg++;
 	    break;
           case FFI_TYPE_LONGDOUBLE:
@@ -603,7 +616,7 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
             break;
 
 	  case FFI_TYPE_COMPLEX:
-	    switch (t->elements[0]->type)
+	    switch (n32_fp_type (t->elements[0]))
 	      {
 	      case FFI_TYPE_LONGDOUBLE:
 		arg_reg = FFI_ALIGN(arg_reg, 2);
@@ -672,7 +685,7 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
       }
 
   /* Set the return type flag */
-    switch (cif->rtype->type)
+    switch (n32_fp_type (cif->rtype))
       {
       case FFI_TYPE_STRUCT:
 	{
@@ -714,7 +727,7 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
 	if (soft_float)
 	  cif->flags += FFI_TYPE_UINT64 << (FFI_FLAG_BITS * 8);
 	else
-	  cif->flags += cif->rtype->type << (FFI_FLAG_BITS * 8);
+	  cif->flags += n32_fp_type (cif->rtype) << (FFI_FLAG_BITS * 8);
 	break;
 
       case FFI_TYPE_LONGDOUBLE:
@@ -736,7 +749,7 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
 	break;
       case FFI_TYPE_COMPLEX:
 	{
-	  int type = cif->rtype->elements[0]->type;
+	  int type = n32_fp_type (cif->rtype->elements[0]);
 
 	  cif->flags += (FFI_TYPE_COMPLEX << (FFI_FLAG_BITS * 8));
 	  if (soft_float || (type != FFI_TYPE_FLOAT && type != FFI_TYPE_DOUBLE && type != FFI_TYPE_LONGDOUBLE))
@@ -1218,7 +1231,8 @@ ffi_closure_mips_inner_N32 (ffi_cif *cif,
 #endif
       argn = 1;
     }
-  if (cif->rtype->type == FFI_TYPE_COMPLEX && cif->rtype->elements[0]->type == FFI_TYPE_LONGDOUBLE)
+  if (cif->rtype->type == FFI_TYPE_COMPLEX
+      && n32_fp_type (cif->rtype->elements[0]) == FFI_TYPE_LONGDOUBLE)
     argn = 2;
 
   i = 0;
@@ -1244,14 +1258,16 @@ ffi_closure_mips_inner_N32 (ffi_cif *cif,
 #endif
             avaluep[i] = (char *) argp;
         }
-      else if (arg_types[i]->type == FFI_TYPE_COMPLEX && arg_types[i]->elements[0]->type == FFI_TYPE_DOUBLE)
+      else if (arg_types[i]->type == FFI_TYPE_COMPLEX
+	       && n32_fp_type (arg_types[i]->elements[0]) == FFI_TYPE_DOUBLE)
         {
           /* with only one reg slot left it was passed in that gpr and on
              the stack, which follows the saved gprs */
           argp = (argn >= 7 || i >= cif->mips_nfixedargs || soft_float) ? ar + argn : fpr + argn;
           avaluep[i] = (char *) argp;
         }
-      else if (arg_types[i]->type == FFI_TYPE_COMPLEX && arg_types[i]->elements[0]->type == FFI_TYPE_LONGDOUBLE)
+      else if (arg_types[i]->type == FFI_TYPE_COMPLEX
+	       && n32_fp_type (arg_types[i]->elements[0]) == FFI_TYPE_LONGDOUBLE)
         {
 	  /* align long double */
 	  argn += ((argn & 0x1)? 1 : 0);
