@@ -124,7 +124,9 @@ ffi_raw_to_ptrarray (ffi_cif *cif, ffi_raw *raw, void **args)
       else
 	{
 	  *args = (void*) raw;
-	  raw += FFI_ALIGN ((*tp)->size, sizeof (void*)) / sizeof (void*);
+	  /* RAW counts ffi_raw slots of FFI_SIZEOF_ARG bytes, which are
+	     wider than a pointer on x32, aarch64 ILP32 and MIPS N32.  */
+	  raw += FFI_ALIGN ((*tp)->size, FFI_SIZEOF_ARG) / FFI_SIZEOF_ARG;
 	}
     }
 
