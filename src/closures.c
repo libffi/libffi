@@ -669,6 +669,12 @@ open_temp_exec_file_name (char *name, int flags MAYBE_UNUSED)
   fd = mkostemp (name, flags);
 #else
   fd = mkstemp (name);
+  /* The descriptor is read-write and backs executable code: a program
+     the host execs must not inherit it.  */
+# ifdef FD_CLOEXEC
+  if (fd != -1)
+    (void) fcntl (fd, F_SETFD, FD_CLOEXEC);
+# endif
 #endif
 
   if (fd != -1)
