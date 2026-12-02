@@ -135,6 +135,12 @@ void ffi_type_test(ffi_type *a, const char *file, int line);
 #define FFI_MAX_ARG_BYTES ((size_t) 256 << 20)
 #define FFI_MAX_NARGS (FFI_MAX_ARG_BYTES / 8)
 
+/* Upper bound on how deeply struct types may nest.  The layout and
+   classification code walks nested aggregates recursively, one stack
+   frame per level; refuse deeper types with FFI_BAD_TYPEDEF rather than
+   run out of stack.  No C type comes anywhere near it.  */
+#define FFI_MAX_AGGREGATE_NESTING 256
+
 /* Perform machine dependent cif processing */
 ffi_status ffi_prep_cif_machdep(ffi_cif *cif);
 ffi_status ffi_prep_cif_machdep_var(ffi_cif *cif,
