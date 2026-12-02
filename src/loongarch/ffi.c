@@ -513,7 +513,14 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
       FFI_ALIGN(2 * sizeof(size_t) * (cif->nargs - 3), STKALIGN);
 
   size_t rval_bytes = 0;
-  if (rvalue == NULL && cif->rtype->size > 2 * __SIZEOF_POINTER__)
+  call_builder cb;
+  cb.used_float = cb.used_integer = 0;
+  int return_by_ref = passed_by_ref (&cb, cif->rtype, 0);
+  /* A discarded return value only needs scratch space if the callee
+     writes it through a hidden pointer.  One returned in registers,
+     which may be larger than 2*GRLEN when it is passed as elements,
+     is simply not unmarshalled.  */
+  if (rvalue == NULL && return_by_ref)
     rval_bytes = FFI_ALIGN (cif->rtype->size, STKALIGN);
   size_t alloc_size = extra_bytes + rval_bytes + arg_bytes + sizeof (call_context);
 
@@ -533,14 +540,11 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
   if (rval_bytes)
     rvalue = (void *) (alloc_base + extra_bytes);
 
-  call_builder cb;
-  cb.used_float = cb.used_integer = 0;
   cb.aregs = (call_context *) (alloc_base + extra_bytes + rval_bytes + arg_bytes);
   cb.used_stack = (size_t *)((char *) alloc_base);
   cb.stack = (size_t *)((char *) alloc_base + extra_bytes + rval_bytes);
   cb.struct_area_used = 0;
 
-  int return_by_ref = passed_by_ref (&cb, cif->rtype, 0);
   if (return_by_ref)
     cb.aregs->a[cb.used_integer++] = (size_t)rvalue;
 
