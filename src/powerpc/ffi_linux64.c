@@ -425,6 +425,16 @@ homogeneous:
 	      if (align > 1)
 		intarg_count = FFI_ALIGN (intarg_count, align);
 	    }
+#if _CALL_ELF == 2 && FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
+	  /* Like the scalar, a homogeneous aggregate of IEEE-128 long
+	     doubles is quadword aligned whatever FFI_LINUX_STRUCT_ALIGN
+	     or its alignment field says: ffi_prep_args64 steps through it
+	     16 bytes at a time and only meets gpr_end from an aligned
+	     start.  */
+	  if (elt == FFI_TYPE_LONGDOUBLE
+	      && (cif->abi & FFI_LINUX_LONG_DOUBLE_IEEE128) != 0)
+	    intarg_count = FFI_ALIGN (intarg_count, 2);
+#endif
 	  intarg_count += ((*ptr)->size + 7) / 8;
 #if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
           if (elt == FFI_TYPE_LONGDOUBLE &&
@@ -1032,6 +1042,14 @@ ffi_prep_args64 (extended_cif *ecif, unsigned long *const stack)
               if (elt == FFI_TYPE_LONGDOUBLE &&
                   (ecif->cif->abi & FFI_LINUX_LONG_DOUBLE_IEEE128) != 0)
                 {
+		  /* Quadword aligned like the scalar, whatever
+		     FFI_LINUX_STRUCT_ALIGN says: the 16-byte steps below
+		     only meet gpr_end from an aligned start, and from an
+		     odd doubleword they would run off the GPR image into
+		     the saved registers above it.  */
+		  next_arg.p = FFI_ALIGN (next_arg.p, 16);
+		  if (next_arg.ul == gpr_end.ul)
+		    next_arg.ul = rest.ul;
                   do
                     {
                       if (vecarg_count < NUM_VEC_ARG_REGISTERS64
@@ -1327,6 +1345,9 @@ ffi_closure_helper_LINUX64 (ffi_cif *cif,
               if (elt == FFI_TYPE_LONGDOUBLE &&
                   (cif->abi & FFI_LINUX_LONG_DOUBLE_IEEE128) != 0)
                 {
+		  /* Quadword aligned like the scalar, whatever
+		     FFI_LINUX_STRUCT_ALIGN says; see ffi_prep_args64.  */
+		  pst = (unsigned long *) FFI_ALIGN ((size_t) pst, 16);
                   if (pvec + elnum <= end_pvec)
                     to.v = pvec;
                   else
