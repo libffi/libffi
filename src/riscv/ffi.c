@@ -132,6 +132,11 @@ static float_struct_info struct_passed_as_elements(call_builder *cb, ffi_type *t
             return ret;
         if (!IS_FLOAT(fields[0]->type) && !IS_FLOAT(fields[1]->type))
             return ret;
+        /* The second field must lie within the aggregate.  It does not when
+           the caller supplied the size to emulate a union whose members
+           overlap; the psABI passes unions in integer registers. */
+        if (FFI_ALIGN(fields[0]->size, fields[1]->alignment) + fields[1]->size > top->size)
+            return ret;
 
         ret.type1 = fields[0]->type;
         ret.type2 = fields[1]->type;
