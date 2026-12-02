@@ -887,6 +887,190 @@ allocate_space (int fd, off_t offset, off_t len)
   return 0;
 }
 
+/* The two views dlmmap_locked creates are MAP_SHARED mappings of execfd,
+   so after fork () the child would keep a writable view of, and a
+   read-write descriptor for, the code the parent executes, and both
+   processes would carve closures out of the same chunks, each guided by
+   its own copy of the allocator state.  A less privileged child could
+   rewrite the parent's closures.  The handlers below give the child a
+   private copy of every dual-mapped segment, at the same addresses, and
+   take the parent's file away from it.  The copy is made before the fork
+   with the allocator locked, because the parent may change the shared
+   pages as soon as fork () returns, and because creating the file is not
+   async-signal-safe.  */
+
+static int dlmmap_fork_handlers_registered = 0;
+
+/* A dual-mapped segment as recorded for the child about to be forked.
+   Kept in private memory: the records of all but the newest segment live
+   inside the shared pages themselves.  */
+struct dlmmap_fork_segment
+{
+  char *base;
+  size_t size;
+  ptrdiff_t exec_offset;
+};
+
+static struct dlmmap_fork_segment *dlmmap_fork_segments = NULL;
+static size_t dlmmap_fork_nsegments = 0;
+static size_t dlmmap_fork_map_size = 0;
+
+/* A file holding the contents of dlmmap_fork_segments, in that order.  */
+static int dlmmap_fork_fd = -1;
+
+/* Write every recorded segment to FD, and check that FD can be mapped
+   for execution.  */
+static int
+dlmmap_fork_copy_segments (int fd)
+{
+  size_t i;
+  void *probe;
+
+  for (i = 0; i < dlmmap_fork_nsegments; i++)
+    {
+      const char *p = dlmmap_fork_segments[i].base;
+      size_t left = dlmmap_fork_segments[i].size;
+
+      while (left > 0)
+	{
+	  ssize_t n = write (fd, p, left);
+	  if (n < 0 && errno == EINTR)
+	    continue;
+	  if (n <= 0)
+	    return -1;
+	  p += n;
+	  left -= n;
+	}
+    }
+
+  probe = mmap (NULL, malloc_getpagesize, PROT_READ | PROT_EXEC, MAP_SHARED,
+		fd, 0);
+  if (probe == MAP_FAILED)
+    return -1;
+  munmap (probe, malloc_getpagesize);
+
+  return 0;
+}
+
+static void
+dlmmap_fork_reset (void)
+{
+  if (dlmmap_fork_segments != NULL)
+    munmap (dlmmap_fork_segments, dlmmap_fork_map_size);
+  dlmmap_fork_segments = NULL;
+  dlmmap_fork_nsegments = 0;
+  dlmmap_fork_map_size = 0;
+  dlmmap_fork_fd = -1;
+}
+
+static void
+dlmmap_fork_prepare (void)
+{
+  msegmentptr seg;
+  size_t i, n = 0;
+  void *map;
+
+  (void) PREACTION (gm);
+  pthread_mutex_lock (&open_temp_exec_file_mutex);
+
+  for (seg = &gm->seg; seg != NULL; seg = seg->next)
+    if (seg->exec_offset != 0)
+      n++;
+
+  if (n == 0)
+    return;
+
+  /* Not malloc: the child releases this after fork, when it may only use
+     async-signal-safe functions.  */
+  map = mmap (NULL, n * sizeof (*dlmmap_fork_segments),
+	      PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (map == MAP_FAILED)
+    return;
+  dlmmap_fork_segments = map;
+  dlmmap_fork_map_size = n * sizeof (*dlmmap_fork_segments);
+
+  i = 0;
+  for (seg = &gm->seg; seg != NULL; seg = seg->next)
+    if (seg->exec_offset != 0)
+      {
+	dlmmap_fork_segments[i].base = seg->base;
+	dlmmap_fork_segments[i].size = seg->size;
+	dlmmap_fork_segments[i].exec_offset = seg->exec_offset;
+	i++;
+      }
+  dlmmap_fork_nsegments = n;
+
+  open_temp_exec_file_opts_idx = 0;
+  while ((dlmmap_fork_fd = open_temp_exec_file ()) != -1
+	 && dlmmap_fork_copy_segments (dlmmap_fork_fd) != 0)
+    close (dlmmap_fork_fd);
+  if (open_temp_exec_file_opts_idx < OPEN_TEMP_EXEC_FILE_OPTS_COUNT
+      && open_temp_exec_file_opts[open_temp_exec_file_opts_idx].repeat)
+    open_temp_exec_file_opts_next ();
+}
+
+static void
+dlmmap_fork_parent (void)
+{
+  if (dlmmap_fork_fd != -1)
+    close (dlmmap_fork_fd);
+  dlmmap_fork_reset ();
+
+  pthread_mutex_unlock (&open_temp_exec_file_mutex);
+  POSTACTION (gm);
+}
+
+static void
+dlmmap_fork_child (void)
+{
+  size_t i;
+  off_t offset = 0;
+
+  /* The copy has the same contents, so the segment records and chunks in
+     the remapped pages still match the allocator state inherited from
+     the parent.  If no copy could be made, or a view cannot be replaced,
+     make both views inaccessible rather than keep sharing them: a child
+     that never touches those closures (e.g. one that goes on to exec) is
+     unaffected, and one that does faults instead of reaching the
+     parent's code.  */
+  for (i = 0; i < dlmmap_fork_nsegments; i++)
+    {
+      struct dlmmap_fork_segment *s = &dlmmap_fork_segments[i];
+
+      if (dlmmap_fork_fd == -1
+	  || mmap (s->base + s->exec_offset, s->size, PROT_READ | PROT_EXEC,
+		   MAP_SHARED | MAP_FIXED, dlmmap_fork_fd, offset) == MAP_FAILED
+	  || mmap (s->base, s->size, PROT_READ | PROT_WRITE,
+		   MAP_SHARED | MAP_FIXED, dlmmap_fork_fd, offset) == MAP_FAILED)
+	{
+	  (void) mmap (s->base + s->exec_offset, s->size, PROT_NONE,
+		       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+	  (void) mmap (s->base, s->size, PROT_NONE,
+		       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+	}
+
+      offset += s->size;
+    }
+
+  /* Drop the parent's file: even unmapped, it would let the child write
+     to pages the parent maps later.  */
+  if (execfd != -1)
+    close (execfd);
+  execfd = dlmmap_fork_fd;
+  execsize = execfd != -1 ? (size_t) offset : 0;
+  if (execfd != -1 && !execfd_remember ())
+    {
+      close (execfd);
+      execfd = -1;
+      execsize = 0;
+    }
+
+  dlmmap_fork_reset ();
+
+  pthread_mutex_unlock (&open_temp_exec_file_mutex);
+  POSTACTION (gm);
+}
+
 /* Map in a chunk of memory from the temporary exec file into separate
    locations in the virtual memory address space, one writable and one
    executable.  Returns the address of the writable portion, after
@@ -896,6 +1080,15 @@ static void *
 dlmmap_locked (void *start, size_t length, int prot, int flags, off_t offset)
 {
   void *ptr;
+
+  /* Never hand out shared views without the fork handlers in place.  */
+  if (!dlmmap_fork_handlers_registered)
+    {
+      if (pthread_atfork (dlmmap_fork_prepare, dlmmap_fork_parent,
+			  dlmmap_fork_child) != 0)
+	return MFAIL;
+      dlmmap_fork_handlers_registered = 1;
+    }
 
   if (execfd != -1 && !execfd_is_ours ())
     {
@@ -1083,7 +1276,9 @@ dlmunmap (void *start, size_t length)
      bound, and on 32-bit hosts execsize would eventually wrap and map new
      chunks over live closures.  Keep such segments instead, as dlmalloc
      does when munmap fails; the file then never grows past the peak
-     closure footprint.  */
+     closure footprint.  This also keeps every dual-mapped byte of the
+     file reachable through a segment, which dlmmap_fork_prepare relies
+     on.  */
   if (seg && seg->exec_offset != 0)
     return -1;
 
