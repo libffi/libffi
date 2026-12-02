@@ -144,6 +144,9 @@ enum tramp_globals_status {
  *
  * fd
  *	File descriptor of binary file that contains the trampoline code table.
+ * dev, ino
+ *	Identity of the file fd referred to when it was opened. The host can
+ *	close fd behind libffi's back, and the number then gets reused.
  * offset
  *	Offset of the trampoline code table in that file.
  * text
@@ -164,6 +167,8 @@ enum tramp_globals_status {
 struct tramp_globals
 {
   int fd;
+  dev_t dev;
+  ino_t ino;
   off_t offset;
   void *text;
   size_t map_size;
@@ -204,6 +209,40 @@ static struct tramp_globals tramp_globals;
 static int tramp_table_alloc (void);
 
 #if defined (__linux__) || defined (__CYGWIN__)
+
+/*
+ * Record which file tramp_globals.fd refers to.
+ */
+static int
+ffi_tramp_fd_remember (void)
+{
+  struct stat st;
+
+  if (fstat (tramp_globals.fd, &st) != 0)
+    return 0;
+  tramp_globals.dev = st.st_dev;
+  tramp_globals.ino = st.st_ino;
+  return 1;
+}
+
+/*
+ * Check that tramp_globals.fd still refers to the file it was opened for.
+ * libffi keeps it open for the life of the process, but the host does not
+ * know about it: a host that closes descriptors it did not open (e.g.,
+ * closefrom (3) when it becomes a daemon) closes it, and the number then
+ * goes to the next file the host opens.  Mapping that file as code would
+ * run its contents.
+ */
+static int
+ffi_tramp_fd_is_ours (void)
+{
+  struct stat st;
+
+  return (tramp_globals.fd != -1
+	  && fstat (tramp_globals.fd, &st) == 0
+	  && st.st_dev == tramp_globals.dev
+	  && st.st_ino == tramp_globals.ino);
+}
 
 static int
 ffi_tramp_get_libffi (void)
@@ -300,6 +339,8 @@ ffi_tramp_get_libffi (void)
       tramp_globals.fd = -1;
       return 0;
     }
+  tramp_globals.dev = st.st_dev;
+  tramp_globals.ino = st.st_ino;
 
   /*
    * Allocate a trampoline table just to make sure that the trampoline code
@@ -374,7 +415,8 @@ ffi_tramp_get_temp_file (void)
    */
   count = write(tramp_globals.fd, tramp_globals.text, tramp_globals.map_size);
   if (count >=0 && (size_t)count == tramp_globals.map_size
-      && ffi_tramp_seal_temp_file () && tramp_table_alloc ())
+      && ffi_tramp_seal_temp_file () && ffi_tramp_fd_remember ()
+      && tramp_table_alloc ())
     return 1;
 
   close (tramp_globals.fd);
@@ -749,6 +791,22 @@ ffi_tramp_alloc (int flags)
     {
       ffi_tramp_unlock();
       return NULL;
+    }
+
+  /*
+   * A new code table is about to be mapped from tramp_globals.fd.  If the
+   * descriptor no longer refers to our file, leave the number to whoever
+   * owns it now and acquire the trampoline file again; that also maps the
+   * new table.
+   */
+  if (tramp_globals.nfree_tables == 0 && !ffi_tramp_fd_is_ours ())
+    {
+      tramp_globals.fd = -1;
+      if (!ffi_tramp_init_os ())
+	{
+	  ffi_tramp_unlock();
+	  return NULL;
+	}
     }
 
   if (!tramp_table_alloc ())
