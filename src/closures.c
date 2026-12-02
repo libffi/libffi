@@ -995,6 +995,16 @@ dlmmap (void *start, size_t length, int prot,
 	  && flags == (MAP_PRIVATE | MAP_ANONYMOUS)
 	  && fd == -1 && offset == 0);
 
+#if defined (POWERPC) && defined (POWERPC64) \
+    && (!defined (_CALL_ELF) || _CALL_ELF != 2)
+  /* Under the 64-bit ELFv1 ABI a closure's "trampoline" is a function
+     descriptor (see ffi_prep_closure_loc_linux64): data that the caller
+     reads, never code that is executed.  Static trampolines cannot be
+     used there, and closure memory needs no PROT_EXEC at all, so do not
+     fall through to a writable and executable mapping.  */
+  ptr = mmap (start, length, prot & ~PROT_EXEC, flags, fd, offset);
+  return ptr;
+#else
   if (execfd == -1)
     {
       int supported = ffi_tramp_is_supported ();
@@ -1056,6 +1066,7 @@ dlmmap (void *start, size_t length, int prot,
   pthread_mutex_unlock (&open_temp_exec_file_mutex);
 
   return ptr;
+#endif
 }
 
 /* Release memory at the given address, unless it is one of the views of
