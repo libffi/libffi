@@ -566,6 +566,20 @@ ffi_closure_inner (struct closure_frame *frame, char *stack)
 	      valp = argp;
 	      argp += za;
 	    }
+
+	  /* The slot is only as aligned as the ABI places it, which can be
+	     less than the type's own alignment (a structure aligned by an
+	     attribute, say).  The handler may rely on the latter, for
+	     instance by copying the value with aligned SSE moves, so hand
+	     it an aligned copy.  */
+	  if (((size_t) valp & (ty->alignment - 1)) != 0)
+	    {
+	      char *copy = alloca (z + ty->alignment - 1);
+
+	      copy = (char *)FFI_ALIGN (copy, ty->alignment);
+	      memcpy (copy, valp, z);
+	      valp = copy;
+	    }
 	}
 
       avalue[i] = valp;
