@@ -72,6 +72,7 @@ return_type (ffi_type *arg)
 	case FFI_TYPE_UINT16:
 	case FFI_TYPE_SINT32:
 	case FFI_TYPE_UINT32:
+	case FFI_TYPE_POINTER:
 	  return FFI_TYPE_INT;
 
 	default:
@@ -94,6 +95,7 @@ return_type (ffi_type *arg)
 	    case FFI_TYPE_UINT32:
 	    case FFI_TYPE_INT:
 	    case FFI_TYPE_FLOAT:
+	    case FFI_TYPE_POINTER:
 	      return FFI_TYPE_UINT64;
 
 	    default:
