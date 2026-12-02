@@ -251,6 +251,9 @@ ffi_prep_args_VFP (ffi_cif *cif, int flags, void *rvalue,
 	      FFI_ASSERT (eo_regp < argp);
 	      continue;
 	    }
+	  /* Otherwise the argument goes entirely on the stack, and
+	     AAPCS C.6 retires the remaining core registers.  */
+	  done_with_regs = 1;
 	}
       /* Base case, arguments are passed on the stack */
       stack_used = 1;
@@ -572,6 +575,9 @@ ffi_prep_incoming_args_VFP (ffi_cif *cif, void *rvalue, char *stack,
 		}
 	      continue;
 	    }
+	  /* Otherwise the argument is entirely on the stack, and
+	     AAPCS C.6 retires the remaining core registers.  */
+	  done_with_regs = 1;
 	}
 
       stack_used = 1;
