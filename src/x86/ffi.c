@@ -810,19 +810,62 @@ out:
   return FFI_OK;
 }
 
+/* Whether the raw array for CIF is an exact image of the argument area
+   that ffi_call_i386 passes on the stack, so that ffi_raw_call can copy
+   it there unchanged.  It is not when the ABI passes arguments in
+   registers or pushes them in reverse order, when an argument is held
+   in the raw array as a pointer to the value (see ffi_ptrarray_to_raw),
+   or when the argument area has alignment padding the raw array lacks.  */
+static int
+raw_is_stack_image (ffi_cif *cif)
+{
+  const struct abi_params *pabi = &abi_params[cif->abi];
+  size_t bytes = cif->bytes;
+  int i;
+
+  if (pabi->nregs > 0 || pabi->dir < 0)
+    return 0;
+
+  for (i = cif->nargs - 1; i >= 0; i--)
+    switch (cif->arg_types[i]->type)
+      {
+      case FFI_TYPE_STRUCT:
+      case FFI_TYPE_COMPLEX:
+      case FFI_TYPE_VECTOR:
+	return 0;
+      }
+
+  /* cif->bytes counts the hidden return pointer, the raw array not.  */
+  switch (cif->flags)
+    {
+    case X86_RET_STRUCTPOP:
+    case X86_RET_STRUCTARG:
+      bytes -= sizeof (void *);
+      break;
+    }
+  return bytes == ffi_raw_size (cif);
+}
+
 void
 ffi_raw_call(ffi_cif *cif, void (*fn)(void), void *rvalue, ffi_raw *avalue)
 {
   size_t rsize, bytes;
   struct call_frame *frame;
   char *stack, *argp;
-  ffi_type **arg_types;
-  int flags, cabi, i, n, narg_reg;
-  const struct abi_params *pabi;
+  int flags;
+
+  /* Otherwise unpack the raw array and make an ordinary call, as the
+     generic ffi_raw_call does.  */
+  if (!raw_is_stack_image (cif))
+    {
+      void **ptrs = alloca (cif->nargs * sizeof (void *));
+
+      ffi_raw_to_ptrarray (cif, avalue, ptrs);
+      ffi_call_int (cif, fn, rvalue, ptrs, NULL);
+      return;
+    }
 
   flags = cif->flags;
-  cabi = cif->abi;
-  pabi = &abi_params[cabi];
 
   rsize = 0;
   if (rvalue == NULL)
@@ -856,50 +899,20 @@ ffi_raw_call(ffi_cif *cif, void (*fn)(void), void *rvalue, ffi_raw *avalue)
   frame->flags = flags;
   frame->rvalue = rvalue;
 
-  narg_reg = 0;
+  /* No register arguments (see raw_is_stack_image), so a hidden return
+     pointer goes on the stack.  */
   switch (flags)
     {
     case X86_RET_STRUCTARG:
-      /* The pointer is passed as the first argument.  */
-      if (pabi->nregs > 0)
-	{
-	  frame->regs[pabi->regs[0]] = (unsigned)rvalue;
-	  narg_reg = 1;
-	  break;
-	}
-      /* fallthru */
     case X86_RET_STRUCTPOP:
       *(void **)argp = rvalue;
       argp += sizeof(void *);
-      bytes -= sizeof(void *);
       break;
     }
 
-  arg_types = cif->arg_types;
-  for (i = 0, n = cif->nargs; narg_reg < pabi->nregs && i < n; i++)
-    {
-      ffi_type *ty = arg_types[i];
-      size_t z = ty->size;
-      int t = ty->type;
-
-      if (z <= FFI_SIZEOF_ARG && t != FFI_TYPE_STRUCT && t != FFI_TYPE_FLOAT)
-	{
-	  ffi_arg val = extend_basic_type (avalue, t);
-	  frame->regs[pabi->regs[narg_reg++]] = val;
-	  z = FFI_SIZEOF_ARG;
-	}
-      else
-	{
-	  memcpy (argp, avalue, z);
-	  z = FFI_ALIGN (z, FFI_SIZEOF_ARG);
-	  argp += z;
-	}
-      /* Z is in bytes; AVALUE points to ffi_raw.  */
-      avalue = (ffi_raw *) ((char *) avalue + z);
-      bytes -= z;
-    }
-  if (i < n)
-    memcpy (argp, avalue, bytes);
+  /* Copy what the raw array holds, ffi_raw_size (cif) bytes, and not the
+     size of the (rounded up) stack area.  */
+  memcpy (argp, avalue, ffi_raw_size (cif));
 
   ffi_call_i386 (frame, stack);
 }
