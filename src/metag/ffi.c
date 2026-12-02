@@ -128,6 +128,12 @@ ffi_status ffi_prep_cif_machdep(ffi_cif *cif)
 		bytes = FFI_ALIGN(bytes, 8);
 	}
 
+	/* Minimum stack space is the 6 register arguments that ffi_call_SYSV
+	   pops. With less, the pops move the stack pointer below the
+	   registers saved in its frame, where a signal can overwrite them.  */
+	if (bytes < 6*4)
+		bytes = 6*4;
+
 	cif->bytes = bytes;
 
 	/* Set the return type flag */
