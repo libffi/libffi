@@ -595,6 +595,13 @@ ffi_closure_sparc_inner_v9(ffi_cif *cif,
 	    a = *(void **)a;
 	  else
 	    {
+	      /* Small structs with 16-byte alignment start in an even
+		 slot, matching ffi_prep_args_v9.  */
+	      if (ty->alignment > 8)
+		{
+		  argn = FFI_ALIGN (argn, 2);
+		  a = &gpr[argn];
+		}
 	      argx = argn + FFI_ALIGN (z, 8) / 8;
 	      if (named && argn < 16)
 		{
