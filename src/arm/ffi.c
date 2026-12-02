@@ -843,8 +843,10 @@ is_hfa0 (const ffi_type *ty)
 /* A subroutine of vfp_type_p.  Given a structure type, return true if all
    of the non-structure elements are the same as CANDIDATE.  */
 
+#define HFA_WALK_LIMIT 1024
+
 static int
-is_hfa1 (const ffi_type *ty, int candidate)
+is_hfa1 (const ffi_type *ty, int candidate, unsigned *budget)
 {
   ffi_type **elements = ty->elements;
   int i;
@@ -853,9 +855,19 @@ is_hfa1 (const ffi_type *ty, int candidate)
     for (i = 0; elements[i]; ++i)
       {
         int t = elements[i]->type;
+
+        /* A type whose nested aggregates list the same member more than
+           once is reachable along a number of paths exponential in the
+           nesting depth.  No homogeneous aggregate of at most 32 bytes
+           needs anywhere near HFA_WALK_LIMIT visits, so give up and call
+           the type non-homogeneous beyond that.  */
+        if (*budget == 0)
+          return 0;
+        --*budget;
+
         if (t == FFI_TYPE_STRUCT || t == FFI_TYPE_COMPLEX)
           {
-            if (!is_hfa1 (elements[i], candidate))
+            if (!is_hfa1 (elements[i], candidate, budget))
               return 0;
           }
         else if (t != candidate)
@@ -878,6 +890,7 @@ vfp_type_p (const ffi_type *ty)
   ffi_type **elements;
   int candidate, i;
   size_t size, ele_count;
+  unsigned budget = HFA_WALK_LIMIT;
 
   /* Quickest tests first.  */
   candidate = ty->type;
@@ -943,7 +956,7 @@ vfp_type_p (const ffi_type *ty)
       int t = elements[i]->type;
       if (t == FFI_TYPE_STRUCT || t == FFI_TYPE_COMPLEX)
         {
-          if (!is_hfa1 (elements[i], candidate))
+          if (!is_hfa1 (elements[i], candidate, &budget))
             return 0;
         }
       else if (t != candidate)
