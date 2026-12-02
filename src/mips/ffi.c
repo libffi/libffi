@@ -1297,7 +1297,15 @@ ffi_closure_mips_inner_N32 (ffi_cif *cif,
 	      argp = fpr + argn;
 	      /* the normal args for function holds 8bytes, while here we convert it to ptr */
 	      uint32_t *tmp = (uint32_t *)argp;
+	      /* Each part was saved with s.d, which leaves a single-precision
+	         value in the low half of its 8-byte slot: the first word on
+	         little-endian, the second on big-endian.  */
+#if defined(__MIPSEB__) || defined(_MIPSEB)
+	      tmp[0] = tmp[1];
+	      tmp[1] = tmp[3];
+#else
 	      tmp[1] = tmp[2];
+#endif
 	    }
           avaluep[i] = (char *) argp;
         }
