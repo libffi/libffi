@@ -1340,6 +1340,11 @@ ffi_closure_mips_inner_N32 (ffi_cif *cif,
                   /* Allocate space for the struct as at least part of
                      it was passed in registers.  */
                   avaluep[i] = alloca(arg_types[i]->size);
+                  /* Start from the GPR save area, which continues into
+                     the caller's stack arguments, so that the padding
+                     holds what the caller passed; the members, doubles
+                     from FPRs included, are copied below.  */
+                  memcpy(avaluep[i], argp, arg_types[i]->size);
                   copy_struct_N32(avaluep[i], 0, cif->abi, arg_types[i],
                                   argn, 0, ar, fpr, i >= cif->mips_nfixedargs || soft_float);
 
