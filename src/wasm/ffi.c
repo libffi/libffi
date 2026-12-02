@@ -225,7 +225,10 @@ ffi_prep_cif_machdep_var(ffi_cif *cif, unsigned nfixedargs, unsigned ntotalargs)
  *      will be FFI_TYPE_STRUCT)
  *    - If it is a struct of size 0, return FFI_TYPE_VOID (????? this is broken)
  *    - If it is a struct of size 1, replace it with the single field and apply
- *      the same logic again to that.
+ *      the same logic again to that, unless the struct is bigger than the
+ *      field (a union is described like that).
+ *    - If what is left is still a struct, return the original type: it is
+ *      passed by pointer, with its own size and alignment.
  *
  * By always unboxing structs up front, we can avoid messy casework later.
  */
@@ -234,6 +237,7 @@ void,
 unbox_small_structs, (ffi_type type_ptr), {
   type_ptr = DEC_PTR(type_ptr);
   var type_id = FFI_TYPE__TYPEID(type_ptr);
+  var orig_type_ptr = type_ptr;
   while (type_id === FFI_TYPE_STRUCT) {
     // Don't unbox single element structs if they are bigger than 16 bytes. This
     // is a work around for the fact that Python will give incorrect values for
@@ -254,11 +258,24 @@ unbox_small_structs, (ffi_type type_ptr), {
       type_id = FFI_TYPE_VOID;
       break;
     } else if (DEREF_PTR_NUMBER(elements, 1) === 0) {
+      // Like clang, don't unbox a struct that has padding beyond its single
+      // element. A struct laid out by libffi never has any, but a union does
+      // when it is described as a struct with the union's size and alignment
+      // and its largest member as the only element.
+      if (DEC_PTR(FFI_TYPE__SIZE(first_element)) !== DEC_PTR(FFI_TYPE__SIZE(type_ptr))) {
+        break;
+      }
       type_ptr = first_element;
       type_id = FFI_TYPE__TYPEID(first_element);
     } else {
       break;
     }
+  }
+  // Anything that is still a struct is passed by pointer as a whole, so the
+  // callers need the size and alignment of the struct they were given, not of
+  // a struct nested in it.
+  if (type_id === FFI_TYPE_STRUCT) {
+    type_ptr = orig_type_ptr;
   }
   return [type_ptr, type_id];
 })
