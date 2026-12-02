@@ -512,6 +512,18 @@ darwin64_pass_struct_floats (ffi_type *s, char *src,
   *fprs = fpr_base;
 }
 
+/* Is S, a struct of four bytes, just one float?  The float may be wrapped
+   in nested structs; it is passed and returned in an FPR all the same, as
+   darwin64_scan_struct_for_floats counts it.  */
+static int
+darwin64_struct_is_float_p (ffi_type *s)
+{
+  while (s->type == FFI_TYPE_STRUCT && s->elements[0] != NULL)
+    s = s->elements[0];
+
+  return s->type == FFI_TYPE_FLOAT;
+}
+
 /* Darwin64 special rules.
    Break out a struct into params and float registers.  */
 static void
@@ -528,9 +540,7 @@ darwin64_pass_struct_by_value (ffi_type *s, char *src, unsigned size,
 
   /* First... special cases.  */
   if (size < 3
-      || (size == 4 
-	  && s->elements[0] 
-	  && s->elements[0]->type != FFI_TYPE_FLOAT))
+      || (size == 4 && !darwin64_struct_is_float_p (s)))
     {
       /* Must be at least one GPR, padding is unspecified in value, 
 	 let's make it zero.  */
@@ -1423,23 +1433,22 @@ ffi_closure_helper_common (ffi_cif* cif,
 	  size_al = arg_types[i]->size;
 #if defined(POWERPC_DARWIN64)
 	  pgr = (unsigned long *)FFI_ALIGN((char *)pgr, arg_types[i]->alignment);
-	  if (size_al < 3 || size_al == 4)
-	    {
-	      avalue[i] = ((char *)pgr)+8-size_al;
-	      if (arg_types[i]->elements[0]->type == FFI_TYPE_FLOAT
-		  && fpsused < NUM_FPR_ARG_REGISTERS)
-		{
-		  *(float *)pgr = (float) *(double *)pfr;
-		  pfr++;
-		  fpsused++;
-		}
-	    }
-	  else 
+	  /* Must match darwin64_pass_struct_by_value: a struct that is
+	     one float arrives in an FPR and is handled below.  */
+	  if (size_al < 3
+	      || (size_al == 4
+		  && !darwin64_struct_is_float_p (arg_types[i])))
+	    avalue[i] = ((char *)pgr)+8-size_al;
+	  else
 	    {
 	      if (size_al != 16)
-		pfr = (ffi_dblfl *) 
+		{
+		  /* Scalar FP arguments have used up FPRs as well.  */
+		  fpsused = NUM_FPR_ARG_REGISTERS - (end_pfr - pfr);
+		  pfr = (ffi_dblfl *)
 		    darwin64_struct_floats_to_mem (arg_types[i], (char *)pgr,
 						   (double *)pfr, &fpsused);
+		}
 	      avalue[i] = pgr;
 	    }
 	  pgr += (size_al + 7) / 8;
