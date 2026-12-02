@@ -588,6 +588,9 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
 	      }
 	    else
 	      {
+		/* Alignment may have moved it past the last register.  */
+		if (arg_reg >= 8)
+		  continue;
 		cif->flags +=
 		  (FFI_TYPE_DOUBLE << (arg_reg * FFI_FLAG_BITS));
 		arg_reg++;
@@ -610,6 +613,8 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
 		  }
 		else
 		  {
+		    if (arg_reg >= 8)
+		        continue;
 		    cif->flags +=
 		      (FFI_TYPE_DOUBLE << (arg_reg * FFI_FLAG_BITS));
 		    arg_reg++;
