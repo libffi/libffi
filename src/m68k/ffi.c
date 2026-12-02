@@ -281,6 +281,9 @@ void
 ffi_call (ffi_cif *cif, void (*fn) (), void *rvalue, void **avalue)
 {
   extended_cif ecif;
+#ifdef __MINT__
+  UINT64 trvalue;
+#endif
 
   ecif.cif = cif;
   ecif.avalue = avalue;
@@ -292,6 +295,17 @@ ffi_call (ffi_cif *cif, void (*fn) (), void *rvalue, void **avalue)
       && cif->rtype->type == FFI_TYPE_STRUCT
       && cif->rtype->size > 8)
     ecif.rvalue = alloca (cif->rtype->size);
+#ifdef __MINT__
+  /* A struct of 1, 3 or 7 bytes is returned in %d0 or %d0/%d1 like
+     one of 2, 4 or 8 bytes, and ffi_call_SYSV stores the registers
+     whole.  RVALUE need not have room for the extra byte, so take
+     the registers here and copy out only the struct's own size.  */
+  else if (rvalue != NULL
+	   && cif->rtype->type == FFI_TYPE_STRUCT
+	   && cif->flags != 0
+	   && (cif->rtype->size & 1) != 0)
+    ecif.rvalue = &trvalue;
+#endif
   else
     ecif.rvalue = rvalue;
 
@@ -306,6 +320,11 @@ ffi_call (ffi_cif *cif, void (*fn) (), void *rvalue, void **avalue)
       FFI_ASSERT (0);
       break;
     }
+
+#ifdef __MINT__
+  if (ecif.rvalue == (void *) &trvalue)
+    memcpy (rvalue, &trvalue, cif->rtype->size);
+#endif
 }
 
 static void
