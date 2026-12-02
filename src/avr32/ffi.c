@@ -150,7 +150,9 @@ void ffi_prep_args(char *stack, extended_cif *ecif)
             *(signed int *)addr = (signed int)*(SINT16 *)(*p_argv);
             break;
         default:
-            memcpy(addr, *p_argv, z);
+            /* z is the size of the slot, rounded up to a whole word;
+             * the caller's object is only as large as its type. */
+            memcpy(addr, *p_argv, (*p_arg)->size);
         }
 
         p_argv++;

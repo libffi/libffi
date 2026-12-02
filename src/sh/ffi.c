@@ -168,7 +168,8 @@ void ffi_prep_args(char *stack, extended_cif *ecif)
 	      break;
   
 	    case FFI_TYPE_STRUCT:
-	      *(unsigned int *) argp = (unsigned int)*(UINT32 *)(* p_argv);
+	      /* Only (*p_arg)->size (1 to 3) bytes are readable.  */
+	      memcpy (argp, *p_argv, (*p_arg)->size);
 	      break;
 
 	    default:
@@ -257,7 +258,8 @@ void ffi_prep_args(char *stack, extended_cif *ecif)
 	      break;
   
 	    case FFI_TYPE_STRUCT:
-	      *(unsigned int *) argp = (unsigned int)*(UINT32 *)(* p_argv);
+	      /* Only (*p_arg)->size (1 to 3) bytes are readable.  */
+	      memcpy (argp, *p_argv, (*p_arg)->size);
 	      break;
 
 	    default:
