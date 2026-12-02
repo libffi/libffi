@@ -739,11 +739,14 @@ ffi_prep_raw_closure_loc (ffi_raw_closure *closure,
   /* We currently don't support certain kinds of arguments for raw
      closures.  This should be implemented by a separate assembly
      language routine, since it would require argument processing,
-     something we don't do now for performance.  */
+     something we don't do now for performance.  Complex values are
+     passed inline on the stack, like structs, while the raw format
+     (ffi_raw_to_ptrarray) expects a pointer to them.  */
   for (i = cif->nargs-1; i >= 0; i--)
     switch (cif->arg_types[i]->type)
       {
       case FFI_TYPE_STRUCT:
+      case FFI_TYPE_COMPLEX:
       case FFI_TYPE_LONGDOUBLE:
 	return FFI_BAD_TYPEDEF;
       }
