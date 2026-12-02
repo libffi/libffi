@@ -300,6 +300,30 @@ ffi_prep_cif_machdep (ffi_cif *cif)
   int flags = 0, cabi = cif->abi;
   size_t bytes = cif->bytes;
 
+#if defined(__APPLE__) && defined(__ARM_ARCH_7K__)
+  /* The armv7k (watchOS) ABI passes a composite larger than 16 bytes
+     that is not a homogeneous floating-point aggregate by reference,
+     and returns composites of up to 16 bytes in r0-r3 (only HFAs of a
+     non-variadic call come back in VFP registers instead).  Neither is
+     implemented here, so refuse such signatures rather than let the
+     callee or a closure use the wrong memory.  */
+  {
+    ffi_type *rtype = cif->rtype;
+    unsigned i;
+
+    for (i = 0; i < cif->nargs; i++)
+      if (cif->arg_types[i]->type == FFI_TYPE_STRUCT
+	  && cif->arg_types[i]->size > 16
+	  && !vfp_type_p (cif->arg_types[i]))
+	return FFI_BAD_TYPEDEF;
+
+    if ((rtype->type == FFI_TYPE_STRUCT || rtype->type == FFI_TYPE_COMPLEX)
+	&& rtype->size > 4 && rtype->size <= 16
+	&& (cabi != FFI_VFP || !vfp_type_p (rtype)))
+      return FFI_BAD_TYPEDEF;
+  }
+#endif
+
   /* Map out the register placements of VFP register args.  The VFP
      hard-float calling conventions are slightly more sophisticated
      than the base calling conventions, so we do it here instead of
