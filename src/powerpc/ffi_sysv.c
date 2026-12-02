@@ -38,7 +38,11 @@
 
 
 /* About the SYSV ABI.  */
-#define ASM_NEEDS_REGISTERS 6
+/* Words ffi_call_SYSV keeps above the GPR save area: r28-r31, the
+   closure pointer, and padding.  Keep the total of this and the GPR and
+   FPR save areas a multiple of 16 bytes, as copied structures go
+   directly below and must be 16-byte aligned.  */
+#define ASM_NEEDS_REGISTERS 8
 #define NUM_GPR_ARG_REGISTERS 8
 #define NUM_FPR_ARG_REGISTERS 8
 
@@ -411,6 +415,8 @@ ffi_prep_cif_sysv (ffi_cif *cif)
    |--------------------------------------------|<+ <<<	on entry to
    |   Saved r28-r31			4*4	| |	ffi_call_SYSV
    |--------------------------------------------| |
+   |   Closure pointer, padding		4*4	| |
+   |--------------------------------------------| |
    |   GPR registers r3-r10		8*4	| |	ffi_call_SYSV
    |--------------------------------------------| |
    |   FPR registers f1-f8 (optional)	8*8	| |
@@ -629,7 +635,7 @@ ffi_prep_args_SYSV (extended_cif *ecif, unsigned *const stack)
 
 	  gprvalue = (unsigned long) copy_space.c;
 
-	  FFI_ASSERT (copy_space.c > next_arg.c);
+	  FFI_ASSERT (copy_space.c >= next_arg.c);
 	  FFI_ASSERT (flags & FLAG_ARG_NEEDS_COPY);
 	  goto putgpr;
 
