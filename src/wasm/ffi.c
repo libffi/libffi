@@ -280,6 +280,38 @@ unbox_small_structs, (ffi_type type_ptr), {
   return [type_ptr, type_id];
 })
 
+/**
+ * A Javascript helper function. This takes the (unboxed) type id of a varargs
+ * argument and returns a pair [size, alignment] of the slot it occupies in the
+ * varargs buffer.
+ *
+ * Clang lays the buffer out front to back: each argument is placed at the
+ * next offset rounded up to its alignment, and va_arg in the callee reads it
+ * from there and advances by its size rounded up to 4 bytes. So 8 and 16 bit
+ * values (which we only see here as unboxed single field structs) take a 4
+ * byte slot like 32 bit ones, and padding only ever sits in front of an
+ * argument. Structs that are not unboxed are passed as a pointer to a copy.
+ * long double takes 16 bytes but is only 8-byte aligned on Emscripten
+ * (unlike on other wasm targets), and va_arg aligns to that.
+ */
+EM_JS_MACROS(
+void,
+vararg_slot_info, (int type_id), {
+  switch (type_id) {
+  case FFI_TYPE_DOUBLE:
+  case FFI_TYPE_UINT64:
+  case FFI_TYPE_SINT64:
+    return [8, 8];
+  case FFI_TYPE_LONGDOUBLE:
+    return [16, 8];
+  case FFI_TYPE_STRUCT:
+  case FFI_TYPE_POINTER:
+    return [__SIZEOF_POINTER__, __SIZEOF_POINTER__];
+  default:
+    return [4, 4];
+  }
+})
+
 EM_JS_MACROS(
 void,
 ffi_call_js, (ffi_cif *cif, ffi_fp fn, void *rvalue, void **avalue),
@@ -402,61 +434,66 @@ ffi_call_js, (ffi_cif *cif, ffi_fp fn, void *rvalue, void **avalue),
   // Wasm functions can't directly manipulate the callstack, so varargs
   // arguments have to go on a separate stack. A varags function takes one extra
   // argument which is a pointer to where on the separate stack the args are
-  // located. Because stacks are allocated backwards, we have to loop over the
-  // varargs backwards.
+  // located. The callee's va_arg walks that buffer upwards (see
+  // vararg_slot_info), so we first lay the arguments out front to back the
+  // same way, then allocate the whole buffer at once and fill it in.
   //
   // We don't have any way of knowing how many args were actually passed, so we
   // just always copy extra nonsense past the end. The ownwards call will know
   // not to look at it.
   if (flags & VARARGS_FLAG) {
+    var vararg_offsets = [];
+    var varargs_size = 0;
+    for (var i = nfixedargs; i < nargs; i++) {
+      var slot = vararg_slot_info(unbox_small_structs(DEREF_PTR(arg_types_ptr, i))[1]);
+      varargs_size = (varargs_size + slot[1] - 1) & ~(slot[1] - 1);
+      vararg_offsets[i] = varargs_size;
+      varargs_size += slot[0];
+    }
+    STACK_ALLOC(cur_stack_ptr, varargs_size, 16);
+    var varargs_ptr = cur_stack_ptr;
     var struct_arg_info = [];
-    for (var i = nargs - 1;  i >= nfixedargs; i--) {
+    for (var i = nfixedargs; i < nargs; i++) {
       var arg_ptr = DEREF_PTR_NUMBER(avalue, i);
+      var arg_target = varargs_ptr + vararg_offsets[i];
       var arg_unboxed = unbox_small_structs(DEREF_PTR(arg_types_ptr, i));
       var arg_type_ptr = arg_unboxed[0];
       var arg_type_id = arg_unboxed[1];
       switch (arg_type_id) {
       case FFI_TYPE_UINT8:
       case FFI_TYPE_SINT8:
-        STACK_ALLOC(cur_stack_ptr, 1, 1);
-        DEREF_U8(cur_stack_ptr, 0) = DEREF_U8(arg_ptr, 0);
+        DEREF_U8(arg_target, 0) = DEREF_U8(arg_ptr, 0);
         break;
       case FFI_TYPE_UINT16:
       case FFI_TYPE_SINT16:
-        STACK_ALLOC(cur_stack_ptr, 2, 2);
-        DEREF_U16(cur_stack_ptr, 0) = DEREF_U16(arg_ptr, 0);
+        DEREF_U16(arg_target, 0) = DEREF_U16(arg_ptr, 0);
         break;
       case FFI_TYPE_INT:
       case FFI_TYPE_UINT32:
       case FFI_TYPE_SINT32:
       case FFI_TYPE_FLOAT:
-        STACK_ALLOC(cur_stack_ptr, 4, 4);
-        DEREF_U32(cur_stack_ptr, 0) = DEREF_U32(arg_ptr, 0);
+        DEREF_U32(arg_target, 0) = DEREF_U32(arg_ptr, 0);
         break;
       case FFI_TYPE_DOUBLE:
       case FFI_TYPE_UINT64:
       case FFI_TYPE_SINT64:
-        STACK_ALLOC(cur_stack_ptr, 8, 8);
-        DEREF_U32(cur_stack_ptr, 0) = DEREF_U32(arg_ptr, 0);
-        DEREF_U32(cur_stack_ptr, 1) = DEREF_U32(arg_ptr, 1);
+        DEREF_U32(arg_target, 0) = DEREF_U32(arg_ptr, 0);
+        DEREF_U32(arg_target, 1) = DEREF_U32(arg_ptr, 1);
         break;
       case FFI_TYPE_LONGDOUBLE:
-        STACK_ALLOC(cur_stack_ptr, 16, 8);
-        DEREF_U32(cur_stack_ptr, 0) = DEREF_U32(arg_ptr, 0);
-        DEREF_U32(cur_stack_ptr, 1) = DEREF_U32(arg_ptr, 1);
-        DEREF_U32(cur_stack_ptr, 2) = DEREF_U32(arg_ptr, 2);
-        DEREF_U32(cur_stack_ptr, 3) = DEREF_U32(arg_ptr, 3);
+        DEREF_U32(arg_target, 0) = DEREF_U32(arg_ptr, 0);
+        DEREF_U32(arg_target, 1) = DEREF_U32(arg_ptr, 1);
+        DEREF_U32(arg_target, 2) = DEREF_U32(arg_ptr, 2);
+        DEREF_U32(arg_target, 3) = DEREF_U32(arg_ptr, 3);
         break;
       case FFI_TYPE_STRUCT:
         // Again, struct must be passed by pointer.
         // But ABI is by value, so have to copy struct onto stack.
         // Currently arguments are going onto stack so we can't put it there now. Come back for this.
-        STACK_ALLOC(cur_stack_ptr, __SIZEOF_POINTER__, __SIZEOF_POINTER__);
-        struct_arg_info.push([cur_stack_ptr, arg_ptr, DEC_PTR(FFI_TYPE__SIZE(arg_type_ptr)), FFI_TYPE__ALIGN(arg_type_ptr)]);
+        struct_arg_info.push([arg_target, arg_ptr, DEC_PTR(FFI_TYPE__SIZE(arg_type_ptr)), FFI_TYPE__ALIGN(arg_type_ptr)]);
         break;
       case FFI_TYPE_POINTER:
-        STACK_ALLOC(cur_stack_ptr, __SIZEOF_POINTER__, __SIZEOF_POINTER__);
-        DEREF_PTR(cur_stack_ptr, 0) = DEREF_PTR(arg_ptr, 0);
+        DEREF_PTR(arg_target, 0) = DEREF_PTR(arg_ptr, 0);
         break;
       case FFI_TYPE_COMPLEX:
         throw new Error('complex arg marshalling nyi');
@@ -465,7 +502,7 @@ ffi_call_js, (ffi_cif *cif, ffi_fp fn, void *rvalue, void **avalue),
       }
     }
     // extra normal argument which is the pointer to the varargs.
-    args.push(ENC_PTR(cur_stack_ptr));
+    args.push(ENC_PTR(varargs_ptr));
     // Now allocate variable struct args on stack too.
     for (var i = 0; i < struct_arg_info.length; i++) {
       var struct_info = struct_arg_info[i];
@@ -901,29 +938,34 @@ function ffi_closure_prelude(
     }
     // If its a varargs call, last js argument is a pointer to the varargs.
     var varargs = DEC_PTR(args[args.length - 1]);
+    var varargs_offset = 0;
     // We have no way of knowing how many varargs were actually provided, this
     // fills the rest of the stack space allocated with nonsense. The onward
     // call will know to ignore the nonsense.
 
     // We either have a pointer to the argument if the argument is not a struct
     // or a pointer to pointer to struct. We need to store a pointer to the
-    // argument into args_ptr[i]
+    // argument into args_ptr[i]. The caller laid the arguments out front to
+    // back as described in vararg_slot_info, so walk the buffer the same way.
     for (; carg_idx < nargs; carg_idx++) {
       var arg_type_id = unboxed_arg_type_id_list[carg_idx];
       var arg_type_info = unboxed_arg_type_info_list[carg_idx];
       var arg_size = arg_type_info[0];
       var arg_align = arg_type_info[1];
+      var slot = vararg_slot_info(arg_type_id);
+      varargs_offset = (varargs_offset + slot[1] - 1) & ~(slot[1] - 1);
+      var vararg_ptr = varargs + varargs_offset;
       if (arg_type_id === FFI_TYPE_STRUCT) {
-        // In this case varargs is a pointer to pointer to struct so we need to
-        // deref once
-        var struct_ptr = DEREF_PTR_NUMBER(varargs, 0);
+        // In this case vararg_ptr is a pointer to pointer to struct so we need
+        // to deref once
+        var struct_ptr = DEREF_PTR_NUMBER(vararg_ptr, 0);
         STACK_ALLOC(cur_ptr, arg_size, arg_align);
         HEAP8.subarray(cur_ptr, cur_ptr + arg_size).set(HEAP8.subarray(struct_ptr, struct_ptr + arg_size));
         DEREF_PTR(args_ptr, carg_idx) = ENC_PTR(cur_ptr);
       } else {
-        DEREF_PTR(args_ptr, carg_idx) = ENC_PTR(varargs);
+        DEREF_PTR(args_ptr, carg_idx) = ENC_PTR(vararg_ptr);
       }
-      varargs += __SIZEOF_POINTER__;
+      varargs_offset += slot[0];
     }
     stackRestore(cur_ptr);
     stackAlloc(0); // stackAlloc enforces alignment invariants on the stack pointer
