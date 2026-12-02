@@ -83,6 +83,14 @@ main (void)
   status = ffi_prep_cif (&cif, FFI_DEFAULT_ABI, 0, &u[DEPTH], NULL);
   CHECK (status == FFI_OK || status == FFI_BAD_TYPEDEF);
 
+  /* The Windows ABI backend has no vector support and checks every type
+     with the generic ffi_type_contains_vector, as ffi_prep_cif does on
+     ports without vector types.  That walk must not hang either, and a
+     type without a vector must still be accepted.  */
+  args[0] = &u[DEPTH];
+  CHECK (ffi_prep_cif (&cif, FFI_GNUW64, 2, &ffi_type_sint, args) == FFI_OK);
+  CHECK (ffi_prep_cif (&cif, FFI_GNUW64, 0, &u[DEPTH], NULL) == FFI_OK);
+
   exit (0);
 }
 
