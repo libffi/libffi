@@ -974,9 +974,13 @@ ffi_prep_cif_machdep (ffi_cif *cif)
 	case FFI_TYPE_STRUCT:
 	  size_al = (*ptr)->size;
 #if defined(POWERPC_DARWIN64)
+	  /* ffi_prep_args aligns its single next_arg pointer, which also
+	     counts the words of FP scalars that are kept in fparg_count
+	     here, so the padding cannot be derived from intarg_count.
+	     Reserve the worst case.  */
 	  align_words = (*ptr)->alignment >> 3;
-	  if (align_words)
-	    intarg_count = FFI_ALIGN(intarg_count, align_words);
+	  if (align_words > 1)
+	    intarg_count += align_words - 1;
 	  /* Base size of the struct.  */
 	  intarg_count += (size_al + 7) / 8;
 	  /* If 16 bytes then don't worry about floats.  */
