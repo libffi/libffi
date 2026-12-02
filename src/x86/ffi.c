@@ -59,6 +59,26 @@
 #define STACK_ALIGN(bytes) FFI_ALIGN (bytes, 16)
 #endif
 
+#if defined(X86_DARWIN) || defined(X86_FREEBSD)
+/* Darwin and the BSDs return a struct of 1, 2, 4 or 8 bytes in registers
+   only if every member, recursively, is itself 1, 2, 4 or 8 bytes.  A
+   3-, 5-, 6- or 7-byte member (a nested struct, or an array described as
+   one) sends the whole struct to memory, as it does in GCC and Clang.  */
+static int
+struct_fits_regs (ffi_type *ty)
+{
+  ffi_type **ptr;
+
+  if (ty->size != 1 && ty->size != 2 && ty->size != 4 && ty->size != 8)
+    return 0;
+  if (ty->type == FFI_TYPE_STRUCT)
+    for (ptr = ty->elements; *ptr != NULL; ptr++)
+      if (!struct_fits_regs (*ptr))
+	return 0;
+  return 1;
+}
+#endif
+
 /* Perform machine dependent cif processing.  */
 ffi_status FFI_HIDDEN
 ffi_prep_cif_machdep(ffi_cif *cif)
@@ -120,6 +140,22 @@ ffi_prep_cif_machdep(ffi_cif *cif)
       {
 #if defined(X86_WIN32) || defined(X86_DARWIN) || defined(X86_FREEBSD)
         size_t size = cif->rtype->size;
+# if defined(X86_DARWIN) || defined(X86_FREEBSD)
+        ffi_type *t = cif->rtype;
+
+        /* A struct whose only member, recursively, is a float or a
+           double is returned like that member, in %st(0).  */
+        while (t->type == FFI_TYPE_STRUCT
+               && t->elements[0] != NULL && t->elements[1] == NULL)
+          t = t->elements[0];
+        if (t->type == FFI_TYPE_FLOAT)
+          flags = X86_RET_FLOAT;
+        else if (t->type == FFI_TYPE_DOUBLE)
+          flags = X86_RET_DOUBLE;
+        else if (!struct_fits_regs (cif->rtype))
+          goto do_struct;
+        else
+# endif
         if (size == 1)
           flags = X86_RET_STRUCT_1B;
         else if (size == 2)
