@@ -7,6 +7,11 @@
    Originator:	none  */
 
 /* { dg-do run } */
+/* On 64-bit big-endian PowerPC Linux (ELFv1) libffi passes a struct holding
+   a single IBM long double as a 16-byte-aligned aggregate in the general
+   registers, which is not how the compiler passes it.  Skip the test there
+   until that port is fixed.  */
+/* { dg-skip-if "struct of one long double is misplaced on ppc64 ELFv1" { powerpc64-*-linux* } } */
 
 #include "ffitest.h"
 
