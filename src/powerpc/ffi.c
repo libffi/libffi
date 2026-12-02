@@ -205,19 +205,20 @@ ffi_prep_go_closure (ffi_go_closure *closure,
   return FFI_OK;
 }
 
-#ifdef FFI_EXEC_STATIC_TRAMP
+/* Static trampolines cannot be used with function descriptors (64-bit
+   ELFv1): a pointer to a closure must point to a descriptor, which is
+   data that the caller reads, not code in the trampoline table.  Leave
+   ffi_tramp_arch undefined there, so that tramp.c reports static
+   trampolines as unsupported and closures keep using the descriptor
+   written by ffi_prep_closure_loc_linux64.  */
+#if defined (FFI_EXEC_STATIC_TRAMP) \
+    && !(defined (POWERPC64) && (!defined (_CALL_ELF) || _CALL_ELF != 2))
 void *
 ffi_tramp_arch (size_t *tramp_size, size_t *map_size)
 {
   extern void *trampoline_code_table;
   *tramp_size = PPC_TRAMP_SIZE;
   *map_size = PPC_TRAMP_MAP_SIZE;
-#if defined (_CALL_AIX) || _CALL_ELF == 1
-  /* The caller wants the entry point address of the trampoline code,
-     not the address of the function descriptor.  */
-  return *(void **)trampoline_code_table;
-#else
   return &trampoline_code_table;
-#endif
 }
 #endif
