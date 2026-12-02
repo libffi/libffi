@@ -81,14 +81,14 @@ ffi_call_N32:
 	REG_S	fn,    5*FFI_SIZEOF_ARG($fp) # fn
 	REG_S	closure, 6*FFI_SIZEOF_ARG($fp) # closure
 
-	# Allocate at least 4 words in the argstack
-	move	v0, bytes
-	bge	bytes, 4 * FFI_SIZEOF_ARG, bigger	
+	# Allocate at least 4 words in the argstack.  Compare with slti and
+	# a plain branch: LLVM's assembler does not fill the delay slot of
+	# the "bge reg, immediate, label" macro.
 	LI	v0, 4 * FFI_SIZEOF_ARG
-	b	sixteen
+	slti	t4, bytes, 4 * FFI_SIZEOF_ARG
+	bnez	t4, sixteen
 
-	bigger:	
-	ADDU	t4, v0, 2 * FFI_SIZEOF_ARG -1	# make sure it is aligned 
+	ADDU	t4, bytes, 2 * FFI_SIZEOF_ARG -1	# make sure it is aligned
 	and	v0, t4, -2 * FFI_SIZEOF_ARG		# to a proper boundry.
 
 sixteen:
