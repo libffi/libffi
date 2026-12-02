@@ -126,6 +126,29 @@ ffi_prep_args (void *stack, extended_cif *ecif)
 #define CIF_FLAGS_SINT8		256
 #define CIF_FLAGS_SINT16	512
 
+#ifndef __MINT__
+/* Return nonzero if a struct of type TYPE is returned in %d0 or
+   %d0/%d1.  GCC does that only for a struct that has an integer
+   mode: its size must be 1, 2, 4 or 8 bytes, and so must be the size
+   of every struct nested in it, at whatever position or depth.  */
+static int
+struct_returned_in_regs (ffi_type *type)
+{
+  ffi_type **p_el;
+
+  if (type->size != 1 && type->size != 2
+      && type->size != 4 && type->size != 8)
+    return 0;
+
+  for (p_el = type->elements; *p_el != NULL; p_el++)
+    if ((*p_el)->type == FFI_TYPE_STRUCT
+	&& !struct_returned_in_regs (*p_el))
+      return 0;
+
+  return 1;
+}
+#endif
+
 /* Perform machine dependent cif processing */
 ffi_status
 ffi_prep_cif_machdep (ffi_cif *cif)
@@ -138,8 +161,12 @@ ffi_prep_cif_machdep (ffi_cif *cif)
       break;
 
     case FFI_TYPE_STRUCT:
+#ifdef __MINT__
       if (cif->rtype->elements[0]->type == FFI_TYPE_STRUCT &&
           cif->rtype->elements[1])
+#else
+      if (!struct_returned_in_regs (cif->rtype))
+#endif
         {
           cif->flags = 0;
           break;
