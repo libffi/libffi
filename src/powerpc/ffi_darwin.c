@@ -228,41 +228,34 @@ ffi_prep_args (extended_cif *ecif, unsigned long *const stack)
 #if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
 
 	case FFI_TYPE_LONGDOUBLE:
-#  if defined(POWERPC64) && !defined(POWERPC_DARWIN64)
-	  /* ??? This will exceed the regs count when the value starts at fp13
-	     and it will not put the extra bit on the stack.  */
-	  if (fparg_count < NUM_FPR_ARG_REGISTERS)
-	    *(long double *) fpr_base++ = *(long double *) *p_argv;
-	  else
-	    *(long double *) next_arg = *(long double *) *p_argv;
-	  next_arg += 2;
-	  fparg_count += 2;
-#  else
+	  /* A long double is passed as two doubles.  Each half goes in an
+	     FPR while one is free and always in the parameter save area,
+	     so a value that starts at fp13 is split between fp13 and the
+	     stack.  */
 	  double_tmp = ((double *) *p_argv)[0];
 	  if (fparg_count < NUM_FPR_ARG_REGISTERS)
 	    *fpr_base++ = double_tmp;
 	  *(double *) next_arg = double_tmp;
-#    if defined(POWERPC_DARWIN64)
+#  ifdef POWERPC64
 	  next_arg++;
 	  gp_count++;
-#    else
+#  else
 	  next_arg += 2;
 	  gp_count += 2;
-#    endif
+#  endif
 	  fparg_count++;
 	  double_tmp = ((double *) *p_argv)[1];
 	  if (fparg_count < NUM_FPR_ARG_REGISTERS)
 	    *fpr_base++ = double_tmp;
 	  *(double *) next_arg = double_tmp;
-#    if defined(POWERPC_DARWIN64)
+#  ifdef POWERPC64
 	  next_arg++;
 	  gp_count++;
-#    else
+#  else
 	  next_arg += 2;
 	  gp_count += 2;
-#    endif
-	  fparg_count++;
 #  endif
+	  fparg_count++;
 	  FFI_ASSERT(flags & FLAG_FP_ARGUMENTS);
 	  break;
 #endif
