@@ -616,7 +616,7 @@ darwin64_struct_floats_to_mem (ffi_type *s, char *dest, double *fprs, unsigned *
 static void
 darwin_adjust_aggregate_sizes (ffi_type *s)
 {
-  int i;
+  int i, final_align = 1, stored_member_align = 1;
   size_t size = 0;
 
   if (s->type != FFI_TYPE_STRUCT)
@@ -634,6 +634,8 @@ darwin_adjust_aggregate_sizes (ffi_type *s)
       p = s->elements[i];
       if (p->type == FFI_TYPE_STRUCT)
 	darwin_adjust_aggregate_sizes (p);
+      if (p->alignment > stored_member_align)
+	stored_member_align = p->alignment;
 #if defined(POWERPC_DARWIN64)
       /* Natural alignment for all items.  */
       align = p->alignment;
@@ -648,19 +650,35 @@ darwin_adjust_aggregate_sizes (ffi_type *s)
 	/* .. or align is 4.  */
 	align = 4;
 #endif
+      if (align > final_align)
+	final_align = align;
       /* Pad, if necessary, before adding the current item.  */
       size = FFI_ALIGN(size, align) + p->size;
     }
 
-  s->size = FFI_ALIGN(size, s->alignment);
-  
+  /* Derive the alignment from the members, like the size, rather than
+     from what an earlier layout left in S: the promotion below is kept in
+     S, and padding with a stale value made the size depend on how often S
+     had been laid out before.  */
+
   /* This should not be necessary on m64, but harmless.  */
   if (s->elements[0]->type == FFI_TYPE_UINT64
       || s->elements[0]->type == FFI_TYPE_SINT64
       || s->elements[0]->type == FFI_TYPE_DOUBLE
       || s->elements[0]->alignment == 8)
-    s->alignment = s->alignment > 8 ? s->alignment : 8;
-  /* Do not add additional tail padding.  */
+    final_align = final_align > 8 ? final_align : 8;
+
+  /* An alignment larger than that of every member cannot come from a
+     layout, generic or ours: the caller declared it (an over-aligned
+     struct described with its own size and alignment).  Keep it, as the
+     layout always has.  An alignment left behind by an earlier layout
+     never exceeds what the rules above derive again.  */
+  if (s->alignment > stored_member_align && s->alignment > final_align)
+    final_align = s->alignment;
+
+  /* Pad the size to the final alignment, as the compiler does.  */
+  s->alignment = final_align;
+  s->size = FFI_ALIGN(size, final_align);
 }
 
 /* Adjust the size of S to be correct for AIX.
