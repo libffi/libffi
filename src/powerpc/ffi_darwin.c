@@ -1341,14 +1341,6 @@ ffi_closure_helper_common (ffi_cif* cif,
      pgr is the pointer to where r3-r10 are stored in ffi_closure_ASM
      pfr is the pointer to where f1-f13 are stored in ffi_closure_ASM.  */
 
-  typedef double ldbits[2];
-
-  union ldu
-  {
-    ldbits lb;
-    long double ld;
-  };
-
   void **          avalue;
   ffi_type **      arg_types;
   long             i, avn;
@@ -1545,13 +1537,13 @@ ffi_closure_helper_common (ffi_cif* cif,
 	    }
 	  /* Here we have the situation where one part of the long double
 	     is stored in fpr13 and the other part is already on the stack.
-	     We use a union to pass the long double to avalue[i].  */
+	     Complete the value in its parameter words, as for POWERPC64:
+	     copy the first half (one double) from fpr13 in front of the
+	     second half.  */
 	  else if (pfr + 1 == end_pfr)
 	    {
-	      union ldu temp_ld;
-	      memcpy (&temp_ld.lb[0], pfr, sizeof(ldbits));
-	      memcpy (&temp_ld.lb[1], pgr + 2, sizeof(ldbits));
-	      avalue[i] = &temp_ld.ld;
+	      memcpy (pgr, pfr, sizeof (double));
+	      avalue[i] = pgr;
 	      pfr++;
 	    }
 	  else
