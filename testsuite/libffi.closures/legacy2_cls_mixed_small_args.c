@@ -8,6 +8,11 @@
 
 /* { dg-do run } */
 #include "ffitest.h"
+#include <stddef.h>
+
+/* The alignment of int, without relying on a compiler extension.  */
+struct int_align { char c; int v; };
+#define ALIGNOF_INT offsetof (struct int_align, v)
 
 typedef struct s3 { unsigned char a, b, c; } s3;
 typedef struct port { unsigned short n; } port;
@@ -34,8 +39,8 @@ static void
 mixed_gn (ffi_cif *cif __UNUSED__, void *resp, void **args,
 	  void *userdata __UNUSED__)
 {
-  CHECK (((uintptr_t) args[1] % __alignof__ (int)) == 0);
-  CHECK (((uintptr_t) args[5] % __alignof__ (int)) == 0);
+  CHECK (((uintptr_t) args[1] % ALIGNOF_INT) == 0);
+  CHECK (((uintptr_t) args[5] % ALIGNOF_INT) == 0);
   *(ffi_arg *) resp
     = mixed_fn (*(signed char *) args[0], *(int *) args[1], *(int *) args[2],
 		*(int *) args[3], *(int *) args[4], *(double *) args[5],
