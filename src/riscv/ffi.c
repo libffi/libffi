@@ -420,6 +420,13 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
     cb.used_stack = (void*)alloc_base;
     cb.struct_stack = (void *) (alloc_base + arg_bytes + rval_bytes);
 
+    /* ffi_call_asm loads every argument register from this image, and
+       a0, a1, fa0 and fa1 are also the return registers.  Clear it, so
+       that registers which carry no argument do not pass stale stack
+       contents to the callee or back into a struct result the callee
+       only partly writes.  */
+    memset(cb.aregs, 0, sizeof(call_context));
+
     if (return_by_ref)
         marshal(&cb, &ffi_type_pointer, 0, &rvalue);
 
