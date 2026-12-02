@@ -325,8 +325,9 @@ ffi_prep_incoming_args_SYSV (char *stack, void **avalue, ffi_cif *cif)
 
       z = (*p_arg)->size;
 #ifdef __MINT__
-      if (cif->flags &&
-          cif->rtype->type == FFI_TYPE_STRUCT &&
+      /* Small structs lie where ffi_prep_args puts them; that depends
+	 on the type of the argument, not on the return type.  */
+      if ((*p_arg)->type == FFI_TYPE_STRUCT &&
           (z == 1 || z == 2))
  	{
 	  *p_argv = (void *) (argp + 2);
@@ -334,8 +335,7 @@ ffi_prep_incoming_args_SYSV (char *stack, void **avalue, ffi_cif *cif)
 	  z = 4;
 	}
       else
-      if (cif->flags &&
-          cif->rtype->type == FFI_TYPE_STRUCT &&
+      if ((*p_arg)->type == FFI_TYPE_STRUCT &&
           (z == 3 || z == 4))
  	{
 	  *p_argv = (void *) (argp);
