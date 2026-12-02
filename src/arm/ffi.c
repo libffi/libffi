@@ -68,6 +68,12 @@ extern unsigned char ffi_arm_trampoline[12] FFI_HIDDEN;
 #include <sys/mman.h>
 #endif
 
+/* 32-bit iOS follows the APCS rather than the AAPCS: the compiler
+   defines neither __ARM_PCS nor __ARM_PCS_VFP there.  */
+#if defined(__APPLE__) && !defined(__ARM_PCS) && !defined(__ARM_PCS_VFP)
+#define ARM_APCS 1
+#endif
+
 /* Forward declares. */
 static int vfp_type_p (const ffi_type *);
 static void layout_vfp_args (ffi_cif *);
@@ -262,6 +268,31 @@ ffi_prep_args_VFP (ffi_cif *cif, int flags, void *rvalue,
     }
 }
 
+#ifdef ARM_APCS
+/* The APCS returns a structure in r0 only if it is "integer-like":
+   no larger than a word, with a single member, at offset 0, that is
+   an integer, a pointer or again integer-like.  Any other structure,
+   e.g. struct { short x, y; } or struct { float f; }, is returned in
+   memory at an address passed in r0.  */
+static int
+apcs_integer_like_p (const ffi_type *ty)
+{
+  if (ty->size > 4)
+    return 0;
+  switch (ty->type)
+    {
+    case FFI_TYPE_FLOAT:
+    case FFI_TYPE_COMPLEX:
+      return 0;
+    case FFI_TYPE_STRUCT:
+      return (ty->elements[0] != NULL && ty->elements[1] == NULL
+	      && apcs_integer_like_p (ty->elements[0]));
+    default:
+      return 1;
+    }
+}
+#endif
+
 /* Perform machine dependent cif processing */
 ffi_status FFI_HIDDEN
 ffi_prep_cif_machdep (ffi_cif *cif)
@@ -325,7 +356,15 @@ ffi_prep_cif_machdep (ffi_cif *cif)
 	 A Composite Type larger than 4 bytes, or whose size cannot
 	 be determined statically ... is stored in memory at an
 	 address passed [in r0].  */
+#ifdef ARM_APCS
+      /* The APCS only returns integer-like structures in r0, but
+	 returns a float _Complex in r0 and r1.  */
+      if (cif->rtype->type == FFI_TYPE_COMPLEX && cif->rtype->size == 8)
+	flags = ARM_TYPE_INT64;
+      else if (apcs_integer_like_p (cif->rtype))
+#else
       if (cif->rtype->size <= 4)
+#endif
 	flags = ARM_TYPE_INT;
       else
 	{
