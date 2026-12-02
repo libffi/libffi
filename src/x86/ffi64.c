@@ -749,6 +749,12 @@ ffi_call_int (ffi_cif *cif, void (*fn)(void), void *rvalue,
   reg_args = (struct register_args *) stack;
   argp = stack + sizeof (struct register_args);
 
+  /* ffi_call_unix64 loads every argument register from this image, and
+     %rdx and %xmm1 are also return registers.  Clear it, so that registers
+     which carry no argument, and the unused half of an SSE slot holding a
+     lone float, do not pass stale stack contents to the callee or back
+     into a struct result the callee only partly writes.  */
+  memset (reg_args, 0, sizeof (struct register_args));
   reg_args->r10 = (uintptr_t) closure;
 
   gprcount = ssecount = 0;
@@ -1111,6 +1117,8 @@ plan_exec (ffi_cif *cif, ffi_plan *plan, void (*fn) (void),
       stack = alloca (sizeof (struct register_args) + plan->bytes + 4 * 8);
       reg_args = (struct register_args *) stack;
     }
+  /* As in ffi_call_int: no stale stack in unused argument registers.  */
+  memset (reg_args, 0, sizeof (struct register_args));
   reg_args->r10 = 0;			/* closure (none for ffi_call) */
   if (plan->ret_in_mem)
     reg_args->gpr[0] = (UINT64) (uintptr_t) rvalue;
