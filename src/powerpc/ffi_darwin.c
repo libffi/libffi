@@ -183,6 +183,14 @@ ffi_prep_args (extended_cif *ecif, unsigned long *const stack)
      Rule:
      Return values are referenced by r3, so r4 is the first parameter.  */
 
+  /* The call stubs load r3-r10 from the first NUM_GPR_ARG_REGISTERS
+     words of the parameter area, which cif->bytes always includes, and
+     on Darwin64 the padding of a struct returned in registers is copied
+     back from them.  Clear those words, so that the ones which carry no
+     argument do not pass stale stack contents to the callee or back into
+     the caller's result.  */
+  memset (next_arg, 0, NUM_GPR_ARG_REGISTERS * sizeof (unsigned long));
+
   if (flags & FLAG_RETVAL_REFERENCE)
     *next_arg++ = (unsigned long) (char *) ecif->rvalue;
 
