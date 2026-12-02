@@ -978,10 +978,31 @@ dlmmap (void *start, size_t length, int prot,
 	  && flags == (MAP_PRIVATE | MAP_ANONYMOUS)
 	  && fd == -1 && offset == 0);
 
-  if (execfd == -1 && ffi_tramp_is_supported ())
+  if (execfd == -1)
     {
-      ptr = mmap (start, length, prot & ~PROT_EXEC, flags, fd, offset);
-      return ptr;
+      int supported = ffi_tramp_is_supported ();
+
+      if (supported < 0)
+	{
+	  /* Static trampolines could not be set up for want of file
+	     descriptors or memory.  Fail this allocation and let the next
+	     one try again, from the first temporary file location, rather
+	     than commit the process to writable and executable closures
+	     for good.  */
+	  pthread_mutex_lock (&open_temp_exec_file_mutex);
+	  if (open_temp_exec_file_opts_idx < OPEN_TEMP_EXEC_FILE_OPTS_COUNT
+	      && open_temp_exec_file_opts[open_temp_exec_file_opts_idx].repeat)
+	    open_temp_exec_file_opts_next ();
+	  open_temp_exec_file_opts_idx = 0;
+	  pthread_mutex_unlock (&open_temp_exec_file_mutex);
+	  return MFAIL;
+	}
+
+      if (supported)
+	{
+	  ptr = mmap (start, length, prot & ~PROT_EXEC, flags, fd, offset);
+	  return ptr;
+	}
     }
 
   /* -1 != execfd hints that we already decided to use dlmmap_locked
