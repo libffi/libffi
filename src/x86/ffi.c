@@ -395,12 +395,17 @@ ffi_call_int (ffi_cif *cif, void (*fn)(void), void *rvalue,
 
 	  /* Issue 434: For thiscall and fastcall, if the parameter passed
 	     as 64-bit integer or struct, all following integer parameters
-	     will be passed on stack.  */
+	     will be passed on stack.  That is GCC's rule.  The Microsoft
+	     compiler passes the first two parameters of at most 32 bits
+	     in ECX and EDX wherever they are in the list; a 64-bit integer
+	     or struct goes on the stack without using up a register.  */
+#ifndef _MSC_VER
 	  if ((cabi == FFI_THISCALL || cabi == FFI_FASTCALL)
 	      && (t == FFI_TYPE_SINT64
 		  || t == FFI_TYPE_UINT64
 		  || t == FFI_TYPE_STRUCT))
 	    narg_reg = 2;
+#endif
 
 	  /* Alignment rules for arguments are quite complex.  Vectors and
 	     structures containing a 16-byte-aligned member get it.  Note that
@@ -546,12 +551,15 @@ ffi_closure_inner (struct closure_frame *frame, char *stack)
 
 	  /* Issue 434: For thiscall and fastcall, if the parameter passed
 	     as 64-bit integer or struct, all following integer parameters
-	     will be passed on stack.  */
+	     will be passed on stack.  Not so with the Microsoft compiler;
+	     see ffi_call_int.  */
+#ifndef _MSC_VER
 	  if ((cabi == FFI_THISCALL || cabi == FFI_FASTCALL)
 	      && (t == FFI_TYPE_SINT64
 		  || t == FFI_TYPE_UINT64
 		  || t == FFI_TYPE_STRUCT))
 	    narg_reg = 2;
+#endif
 
 	  if (dir < 0)
 	    {
