@@ -47,6 +47,21 @@ ffi_prep_types (ffi_abi abi)
 #  endif
 # endif
 }
+
+# if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
+/* Return the size ffi_prep_types gives long double for ABI.  A cif
+   keeps its ABI, whereas ffi_type_longdouble changes again whenever a
+   cif is prepared for the other long double width.  */
+size_t FFI_HIDDEN
+ffi_long_double_size (ffi_abi abi)
+{
+#  ifdef POWERPC64
+  return (abi & (FFI_LINUX | FFI_LINUX_LONG_DOUBLE_128)) == FFI_LINUX ? 8 : 16;
+#  else
+  return (abi & (FFI_SYSV | FFI_SYSV_LONG_DOUBLE_128)) == FFI_SYSV ? 8 : 16;
+#  endif
+}
+# endif
 #endif
 
 /* Perform machine dependent cif processing */

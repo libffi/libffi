@@ -144,6 +144,8 @@ ffi_status ffi_prep_cif_machdep_var(ffi_cif *cif,
 #if HAVE_LONG_DOUBLE_VARIANT
 /* Used to adjust size/alignment of ffi types.  */
 void ffi_prep_types (ffi_abi abi);
+/* The size ffi_prep_types gives long double for ABI.  */
+size_t ffi_long_double_size (ffi_abi abi) FFI_HIDDEN;
 #endif
 
 /* Used internally, but overridden by some architectures */
