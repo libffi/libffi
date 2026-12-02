@@ -115,6 +115,15 @@ ffi_call_int (ffi_cif *cif,
     {
       unsigned int rsize = cif->rtype->size;
 #if defined (FFI_TARGET_HAS_COMPLEX_TYPE) && defined (POWERPC64)
+# if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
+      /* ffi_type_complex_longdouble is resized by ffi_prep_types_linux64
+	 for the abi of whichever ffi_prep_cif ran last, which need not be
+	 this cif's.  Take the width from this cif's abi, as the return
+	 flags were: real and imaginary halves of 8 or 16 bytes each.  */
+      if (cif->rtype->type == FFI_TYPE_COMPLEX
+	  && cif->rtype->elements[0]->type == FFI_TYPE_LONGDOUBLE)
+	rsize = (cif->abi & FFI_LINUX_LONG_DOUBLE_128) != 0 ? 32 : 16;
+# endif
       /* Integer-typed _Complex: the .Lsmall_struct return path stored
 	 r3 at buffer offset 0 and r4 at offset 8.  Extract one inner-
 	 sized half from each slot — right-justified on BE, low-address
