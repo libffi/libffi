@@ -765,6 +765,20 @@ ffi_prep_raw_closure_loc (ffi_raw_closure *closure,
   switch (cif->abi)
     {
     case FFI_THISCALL:
+      /* ffi_closure_raw_THISCALL pushes %ecx in front of the stack
+	 arguments and hands that to the handler as raw argument 0.  That
+	 is the raw layout only if the argument passed in %ecx is the
+	 first one; with a first argument that is a float or wider than a
+	 register, %ecx carries a later argument or nothing at all.  On
+	 return it pops cif->bytes, which is the size of the stack
+	 arguments plus the %ecx slot only if the argument area has no
+	 alignment padding.  */
+      if (cif->nargs > 0
+	  && (cif->arg_types[0]->type == FFI_TYPE_FLOAT
+	      || cif->arg_types[0]->size > FFI_SIZEOF_ARG))
+	return FFI_BAD_TYPEDEF;
+      if (cif->bytes != ffi_raw_size (cif))
+	return FFI_BAD_TYPEDEF;
       dest = ffi_closure_raw_THISCALL;
       break;
     case FFI_SYSV:
