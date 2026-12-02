@@ -402,6 +402,7 @@ ffi_status
 ffi_get_struct_offsets (ffi_abi abi, ffi_type *struct_type, size_t *offsets)
 {
   ffi_type tmp;
+  ffi_status status;
 
   if (! (abi > FFI_FIRST_ABI && abi < FFI_LAST_ABI))
     return FFI_BAD_ABI;
@@ -423,7 +424,15 @@ ffi_get_struct_offsets (ffi_abi abi, ffi_type *struct_type, size_t *offsets)
       struct_type = &tmp;
     }
 
-  return initialize_aggregate(struct_type, offsets);
+  status = initialize_aggregate(struct_type, offsets);
+#ifdef FFI_TARGET_SPECIFIC_STRUCT_LAYOUT
+  /* Let the port apply the layout corrections its ffi_prep_cif_machdep
+     makes (e.g. AIX pads double-first structs to 8 bytes), so that both
+     functions report the size and offsets the C compiler uses.  */
+  if (status == FFI_OK)
+    status = ffi_adjust_struct_layout_machdep (abi, struct_type, offsets);
+#endif
+  return status;
 }
 
 /* Generic ffi_call_plan: a portable fallback compiled on every target that does

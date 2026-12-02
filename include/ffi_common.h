@@ -157,6 +157,23 @@ ffi_status ffi_prep_cif_core(ffi_cif *cif,
 			     ffi_type *rtype,
 			     ffi_type **atypes);
 
+/* AIX lays structs out differently from the generic code (see
+   aix_adjust_aggregate_sizes in src/powerpc/ffi_darwin.c).  */
+#if defined (POWERPC_AIX) && !defined (FFI_TARGET_SPECIFIC_STRUCT_LAYOUT)
+# define FFI_TARGET_SPECIFIC_STRUCT_LAYOUT 1
+#endif
+
+#ifdef FFI_TARGET_SPECIFIC_STRUCT_LAYOUT
+/* Provided by ports whose ffi_prep_cif_machdep corrects the generic
+   struct layout.  ffi_get_struct_offsets calls it after the generic
+   layout of STRUCT_TYPE succeeded; it applies the same correction to
+   STRUCT_TYPE's size and alignment and, if OFFSETS is non-NULL, rewrites
+   the member offsets stored there.  */
+ffi_status ffi_adjust_struct_layout_machdep (ffi_abi abi,
+					     ffi_type *struct_type,
+					     size_t *offsets) FFI_HIDDEN;
+#endif
+
 /* Nonzero if TY is, or contains, a vector (SIMD) type.  */
 int ffi_type_contains_vector (ffi_type *ty) FFI_HIDDEN;
 
