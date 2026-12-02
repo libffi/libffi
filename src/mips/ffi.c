@@ -631,8 +631,6 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
 		// one fpr can only holds one arg even it is single
 		cif->bytes += 16;
 		/* passthrough */
-	      case FFI_TYPE_SINT32:
-	      case FFI_TYPE_UINT32:
 	      case FFI_TYPE_DOUBLE:
 		if (soft_float || index >= nfixedargs)
 		  {
@@ -652,7 +650,9 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
 		  }
 		break;
 	      default:
-		arg_reg += 2;
+		/* Integer complex values are passed in GPRs like a
+		   struct, in as many slots as ffi_prep_args uses.  */
+		arg_reg += FFI_ALIGN(t->size, FFI_SIZEOF_ARG) / FFI_SIZEOF_ARG;
 		break;
 	      }
 	    break;
