@@ -223,7 +223,13 @@ METAG_FUNC_START ffi_call_SYSV
 
 	! return DOUBLE
 	cmp	D0Ar2, #FFI_TYPE_DOUBLE
-	setl	[D1AR1++], D0Re0, D1Re0
+	setleq	[D1Ar1], D0Re0, D1Re0
+
+	! return FLOAT. Only D0Re0 holds the value, so store 4 bytes.
+	! VOID and in-memory STRUCT returns store nothing here.
+	cmp	D0Ar2, #FFI_TYPE_FLOAT
+	bne	LSYM(Lepilogue)
+	setd	[D1Ar1], D0Re0
 
 LSYM(Lepilogue):
 	! At this point, the stack pointer points right after the argument
