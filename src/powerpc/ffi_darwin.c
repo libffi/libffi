@@ -681,6 +681,45 @@ darwin_adjust_aggregate_sizes (ffi_type *s)
   s->size = FFI_ALIGN(size, final_align);
 }
 
+/* Return an upper bound for the size that the generic layout
+   (initialize_aggregate in prep_cif.c) can have stored in the struct S,
+   and in *ALIGN_BOUND, if not NULL, one for its alignment.  The generic
+   layout may have run while a member type still had an alignment of 8 that
+   an AIX layout of it as an outer-most type left there, or a size that the
+   generic layout computed from such an alignment, so take the larger of
+   the stored values and of the bounds of the members.  */
+
+static size_t
+aix_generic_size_bound (const ffi_type *s, size_t *align_bound)
+{
+  size_t size = 0, align = 1;
+  int i;
+
+  for (i = 0; s->elements[i] != NULL; i++)
+    {
+      const ffi_type *m = s->elements[i];
+      size_t msize = m->size, malign = m->alignment;
+
+      if (m->type == FFI_TYPE_STRUCT)
+	{
+	  size_t a, b = aix_generic_size_bound (m, &a);
+	  if (b > msize)
+	    msize = b;
+	  if (a > malign)
+	    malign = a;
+	}
+      if (malign == 0)
+	malign = 1;
+      if (malign > align)
+	align = malign;
+      size = FFI_ALIGN(size, malign) + msize;
+    }
+
+  if (align_bound != NULL)
+    *align_bound = align;
+  return FFI_ALIGN(size, align);
+}
+
 /* Adjust the size of S to be correct for AIX.
    Word-align double unless it is the first member of a structure recursively.
    Return non-zero if we found a recursive first member aggregate of interest. */
@@ -737,6 +776,15 @@ aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member)
       if (outer_most_type_or_first_member)
         member_align = final_align;
   }
+
+  /* A union is emulated by a struct with one element and the size of the
+     whole union (see the manual), which can exceed the layout of that
+     element: keep such a caller-declared size, as ffi_prep_cif does.  A
+     size the generic layout computed may be larger than the AIX one only
+     through alignments that an earlier AIX layout left in the member
+     types, and does not exceed aix_generic_size_bound; replace those.  */
+  if (s->size > size && s->size > aix_generic_size_bound (s, NULL))
+    size = s->size;
 
   s->alignment = member_align;
   s->size = FFI_ALIGN(size, final_align);
