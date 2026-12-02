@@ -44,12 +44,16 @@ ffi_prep_args (void *stack, extended_cif *ecif)
 
   argp = stack;
 
+  /* A struct of more than 8 bytes always has a result buffer.  Pass
+     its address even when the result is expected in %fp0: a union
+     described by its long double member looks the same as a struct
+     of one long double, and is returned in memory.  */
   if (
 #if defined(__MINT__) && (FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE)
       (ecif->cif->rtype->type == FFI_TYPE_LONGDOUBLE) ||
 #endif
       (((ecif->cif->rtype->type == FFI_TYPE_STRUCT)
-        && !ecif->cif->flags)))
+        && (!ecif->cif->flags || ecif->cif->rtype->size > 8))))
     struct_value_ptr = ecif->rvalue;
   else
     struct_value_ptr = NULL;
@@ -161,6 +165,34 @@ ffi_prep_cif_machdep (ffi_cif *cif)
       break;
 
     case FFI_TYPE_STRUCT:
+#if !defined(__MINT__) && (defined(__MC68881__) || defined(__HAVE_68881__))
+      {
+	/* With an FPU, GCC returns a struct that consists of a single
+	   floating-point value, however deeply wrapped, like that
+	   value: in %fp0.  */
+	ffi_type *member = cif->rtype;
+
+	while (member->type == FFI_TYPE_STRUCT
+	       && member->elements[0] != NULL
+	       && member->elements[1] == NULL)
+	  member = member->elements[0];
+
+	if (member->size == cif->rtype->size
+	    && (member->type == FFI_TYPE_FLOAT
+		|| member->type == FFI_TYPE_DOUBLE
+		|| member->type == FFI_TYPE_LONGDOUBLE))
+	  {
+	    if (member->type == FFI_TYPE_FLOAT)
+	      cif->flags = CIF_FLAGS_FLOAT;
+	    else if (member->type == FFI_TYPE_DOUBLE)
+	      cif->flags = CIF_FLAGS_DOUBLE;
+	    else
+	      cif->flags = CIF_FLAGS_LDOUBLE;
+	    break;
+	  }
+      }
+#endif
+
 #ifdef __MINT__
       if (cif->rtype->elements[0]->type == FFI_TYPE_STRUCT &&
           cif->rtype->elements[1])
