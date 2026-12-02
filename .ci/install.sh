@@ -49,7 +49,10 @@ else
     # and the concrete qemu-user-binfmt provider.  qemu-user-static became a
     # virtual package without a default candidate on Ubuntu 26.04.
     if [ -n "${CROSS_QEMU:-}" ]; then
-        sudo apt-get install -y gcc-${HOST} g++-${HOST} qemu-user-binfmt
+        # CROSS_QEMU_EXTRA_PACKAGES adds e.g. the gcc-multilib-* packages a
+        # job needs for a non-default ABI (MIPS n32).
+        sudo apt-get install -y gcc-${HOST} g++-${HOST} qemu-user-binfmt \
+            ${CROSS_QEMU_EXTRA_PACKAGES:-}
     fi
 
     case $HOST in
