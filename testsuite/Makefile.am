@@ -110,4 +110,29 @@ EXTRA_DIST = config/default.exp emscripten/build.sh emscripten/conftest.py \
 	libffi.vector/vector_double4.c libffi.vector/vector_hva.c \
 	libffi.vector/cls_vector.c libffi.vector/vector_validate.c \
 	libffi.vector/vector_unsupported_abi.c \
+	libffi.call/arm_va_hfa_struct.c \
+	libffi.call/generic_offsets_laid_out.c \
+	libffi.call/generic_raw_wide_args.c \
+	libffi.call/generic_struct_nesting.c \
+	libffi.call/ppc_darwin_aix_longdouble_f13.c \
+	libffi.call/rv_la_misc_struct_dd_null_rvalue.c \
+	libffi.call/rv_la_misc_struct_fi_result.c \
+	libffi.call/x86_fastcall_after_int64.c \
+	libffi.call/x86_nested_union_classify.c \
+	libffi.call/x86_raw_closure_thiscall.c \
+	libffi.call/x86_struct_return_nested.c \
+	libffi.closures/arm_vfp_overflow_core.c \
+	libffi.closures/generic_closefrom.c \
+	libffi.closures/generic_dualmap_fork.c \
+	libffi.closures/generic_dualmap_growth.c \
+	libffi.closures/generic_fd_shortage.c \
+	libffi.closures/generic_threads_segments.c \
+	libffi.closures/legacy1_nested_struct_ret.c \
+	libffi.closures/legacy2_cls_mixed_small_args.c \
+	libffi.closures/legacy2_small_struct_return.c \
+	libffi.closures/mips_misc_cls_align_longdouble_odd.c \
+	libffi.closures/ppc_darwin_aix_nested_float_struct.c \
+	libffi.closures/rv_la_misc_cls_double_int_va.c \
+	libffi.closures/x86_closure_int128_align.c \
+	libffi.closures/x86_struct_float_padding.c \
 	libffi.configure/libdir.sh
