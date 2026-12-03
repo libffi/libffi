@@ -538,13 +538,13 @@ L(UW34):
 /* L(pc4): */
 /* 	lea 	ecx, L(load_table4)-L(pc4)(%ebx, %eax, 8), %ecx */
 /* #else */
-	lea 	ecx, [L(load_table4)+eax+8]
+	lea 	ecx, [L(load_table4)+eax*8]
 /* #endif */
 	mov 	ebx, [esp+raw_closure_S_FS-4]
 L(UW35):
 	/* cfi_restore(%ebx) */
 	mov 	eax, [esp+16]				/* Optimistic load */
-	jmp	    dword ptr [ecx]
+	jmp	    ecx
 
 	ALIGN 8
 L(load_table4):
@@ -673,9 +673,9 @@ L(raw_T_pop):
 L(UW47):
 	/* cfi_restore(%ebx) */
 	mov 	eax, [esp+16]				/* Optimistic load */
-	jmp	    DWORD PTR [ecx]
+	jmp	    ecx
 
-	AlIGN 4
+	ALIGN 8
 L(load_table5):
 E(L(load_table5), X86_RET_FLOAT)
 	fld	DWORD PTR [esp +16]
