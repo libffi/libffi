@@ -4,7 +4,8 @@
 	    mapped twice.  Released segments used to leave holes in that
 	    file that were never reused, so creating and freeing closures
 	    in bursts grew it without bound, and on 32-bit hosts the file
-	    offset eventually wrapped onto live closures.  Check that the file stops growing.
+	    offset eventually wrapped onto live closures.  Check that the file
+	    stops growing.
    PR: none  */
 
 /* { dg-do run { target *-*-linux* } } */
@@ -13,12 +14,10 @@
 #define _GNU_SOURCE 1
 #include "ffitest.h"
 
-/* The mmap wrapper below must have the same off_t as the mmap it calls
-   through dlsym.  On 32-bit targets whose toolchain selects 64-bit file
-   offsets by default that is not the case (this file's mmap is then
-   really mmap64, while dlsym returns the 32-bit one), so only run the
-   test where off_t cannot differ.  */
-#if defined(__GLIBC__) && defined(__LP64__)
+/* The test interposes mmap, and finds the real one through dlsym, so it
+   needs glibc.  It must run on 32-bit hosts as well: that is where the
+   file offset used to wrap.  */
+#if defined(__GLIBC__)
 
 #include <dlfcn.h>
 #include <errno.h>
