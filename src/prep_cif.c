@@ -401,6 +401,8 @@ ffi_prep_closure (ffi_closure* closure,
 ffi_status
 ffi_get_struct_offsets (ffi_abi abi, ffi_type *struct_type, size_t *offsets)
 {
+  ffi_type tmp;
+
   if (! (abi > FFI_FIRST_ABI && abi < FFI_LAST_ABI))
     return FFI_BAD_ABI;
   if (struct_type->type != FFI_TYPE_STRUCT)
@@ -409,6 +411,17 @@ ffi_get_struct_offsets (ffi_abi abi, ffi_type *struct_type, size_t *offsets)
 #if HAVE_LONG_DOUBLE_VARIANT
   ffi_prep_types (abi);
 #endif
+
+  /* Like ffi_prep_cif, never lay out again a type whose size is already
+     set: the caller may have chosen its size and alignment (the manual's
+     union emulation, which cannot be recomputed from the one element
+     listed), and another thread may be reading them in ffi_call.  Compute
+     the offsets from a private copy instead.  */
+  if (struct_type->size != 0)
+    {
+      tmp = *struct_type;
+      struct_type = &tmp;
+    }
 
   return initialize_aggregate(struct_type, offsets);
 }
