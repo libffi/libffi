@@ -109,13 +109,18 @@ initialize_vector (ffi_type *arg)
 }
 
 /* Perform machine independent initialization of aggregate type
-   specifications. */
+   specifications.  DEPTH counts the enclosing aggregates being laid out
+   by the same call.  */
 
-static ffi_status initialize_aggregate(ffi_type *arg, size_t *offsets)
+static ffi_status
+initialize_aggregate_1 (ffi_type *arg, size_t *offsets, unsigned int depth)
 {
   ffi_type **ptr;
 
   if (UNLIKELY(arg == NULL || arg->elements == NULL))
+    return FFI_BAD_TYPEDEF;
+
+  if (UNLIKELY(depth >= FFI_MAX_AGGREGATE_NESTING))
     return FFI_BAD_TYPEDEF;
 
   if (arg->type == FFI_TYPE_VECTOR)
@@ -132,7 +137,8 @@ static ffi_status initialize_aggregate(ffi_type *arg, size_t *offsets)
   while ((*ptr) != NULL)
     {
       if (UNLIKELY(((*ptr)->size == 0)
-		    && (initialize_aggregate((*ptr), NULL) != FFI_OK)))
+		    && (initialize_aggregate_1((*ptr), NULL, depth + 1)
+			!= FFI_OK)))
 	return FFI_BAD_TYPEDEF;
 
       /* Perform a sanity check on the argument type */
@@ -178,14 +184,23 @@ static ffi_status initialize_aggregate(ffi_type *arg, size_t *offsets)
     return FFI_OK;
 }
 
+static ffi_status
+initialize_aggregate (ffi_type *arg, size_t *offsets)
+{
+  return initialize_aggregate_1 (arg, offsets, 0);
+}
+
 /* Recursively test whether TY is, or contains, a vector (SIMD) type.  Ports
    that do not define FFI_TARGET_HAS_VECTOR_TYPE cannot marshal vectors, so
    ffi_prep_cif_core rejects any signature that mentions one (directly or
    nested inside a struct) with FFI_BAD_TYPEDEF rather than aborting.  Ports
    that define it but also build a backend without vector support (x86-64's
-   ffiw64.c) call this from that backend's ffi_prep_cif_machdep.  */
-int FFI_HIDDEN
-ffi_type_contains_vector (ffi_type *ty)
+   ffiw64.c) call this from that backend's ffi_prep_cif_machdep.  A type
+   nested more deeply than FFI_MAX_AGGREGATE_NESTING is reported as
+   containing a vector too, so that it is rejected with FFI_BAD_TYPEDEF
+   instead of exhausting the stack here.  */
+static int
+type_contains_vector_1 (ffi_type *ty, unsigned int depth)
 {
   ffi_type **p;
 
@@ -194,10 +209,20 @@ ffi_type_contains_vector (ffi_type *ty)
   if (ty->type == FFI_TYPE_VECTOR)
     return 1;
   if (ty->type == FFI_TYPE_STRUCT && ty->elements != NULL)
-    for (p = ty->elements; *p != NULL; p++)
-      if (ffi_type_contains_vector (*p))
+    {
+      if (depth >= FFI_MAX_AGGREGATE_NESTING)
 	return 1;
+      for (p = ty->elements; *p != NULL; p++)
+	if (type_contains_vector_1 (*p, depth + 1))
+	  return 1;
+    }
   return 0;
+}
+
+int FFI_HIDDEN
+ffi_type_contains_vector (ffi_type *ty)
+{
+  return type_contains_vector_1 (ty, 0);
 }
 
 #ifndef __CRIS__
