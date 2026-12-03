@@ -612,6 +612,37 @@ static int execfd = -1;
 /* The amount of space already allocated from the temporary file.  */
 static size_t execsize = 0;
 
+/* Identity of the file execfd referred to when it was opened.  */
+static dev_t execfd_dev;
+static ino_t execfd_ino;
+
+/* Record which file execfd refers to.  */
+static int
+execfd_remember (void)
+{
+  struct stat st;
+
+  if (fstat (execfd, &st) != 0)
+    return 0;
+  execfd_dev = st.st_dev;
+  execfd_ino = st.st_ino;
+  return 1;
+}
+
+/* Check that execfd still refers to the file it was opened for.  The
+   host does not know about the descriptor and may close it (e.g., with
+   closefrom (3) when it becomes a daemon); the number then goes to the
+   next file it opens, which libffi would extend and map as code.  */
+static int
+execfd_is_ours (void)
+{
+  struct stat st;
+
+  return (fstat (execfd, &st) == 0
+	  && st.st_dev == execfd_dev
+	  && st.st_ino == execfd_ino);
+}
+
 #ifdef HAVE_MEMFD_CREATE
 /* Open a temporary file name, and immediately unlink it.  */
 static int
@@ -857,6 +888,15 @@ dlmmap_locked (void *start, size_t length, int prot, int flags, off_t offset)
 {
   void *ptr;
 
+  if (execfd != -1 && !execfd_is_ours ())
+    {
+      /* The host closed our descriptor and the number may belong to one
+	 of its own files now.  Leave it alone and start a new file; the
+	 segments mapped from the old one stay valid.  */
+      execfd = -1;
+      execsize = 0;
+    }
+
   if (execfd == -1)
     {
       open_temp_exec_file_opts_idx = 0;
@@ -864,6 +904,12 @@ dlmmap_locked (void *start, size_t length, int prot, int flags, off_t offset)
       execfd = open_temp_exec_file ();
       if (execfd == -1)
 	return MFAIL;
+      if (!execfd_remember ())
+	{
+	  close (execfd);
+	  execfd = -1;
+	  return MFAIL;
+	}
     }
 
   offset = execsize;
