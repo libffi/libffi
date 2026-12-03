@@ -799,6 +799,11 @@ ffi_call_int (ffi_cif *cif, void (*fn)(void), void *orig_rvalue,
   /* Allocate consecutive stack for everything we'll need.
      The frame uses 40 bytes for: lr, fp, rvalue, flags, sp */
   context = alloca (sizeof(struct call_context) + stack_bytes + 40 + rsize);
+  /* ffi_call_SYSV loads the argument registers from this image, and they
+     are also the result registers.  Clear it, so that registers which
+     carry no argument do not pass stale stack contents to the callee or
+     back into a struct result the callee only partly writes.  */
+  memset (context, 0, sizeof (struct call_context));
   stack = context + 1;
   frame = (void*)((uintptr_t)stack + (uintptr_t)stack_bytes);
   rvalue = (rsize ? (void*)((uintptr_t)frame + 40) : orig_rvalue);
