@@ -38,7 +38,7 @@ int main()
   values[0] = &s;
   /* Initialize the cif */
   if (ffi_prep_cif(&cif, FFI_DEFAULT_ABI, 1,
-    &ffi_type_sint, args) == FFI_OK)
+    &ffi_type_void, args) == FFI_OK)
   {
     s = "direct call";
     if (!setjmp(buf)){

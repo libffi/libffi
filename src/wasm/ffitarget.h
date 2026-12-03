@@ -43,7 +43,7 @@ typedef void (*ffi_fp)(void);
 typedef enum ffi_abi {
   FFI_FIRST_ABI = 0,
 #if __SIZEOF_POINTER__ == 4
-  FFI_WASM32, // "raw", no structures, varargs, or closures (not implemented!)
+  FFI_WASM32, // the C ABI without JavaScript (ffi_wasi.c); not implemented on Emscripten
   FFI_WASM32_EMSCRIPTEN, // structures, varargs, and split 64-bit params
 #elif __SIZEOF_POINTER__ == 8
   FFI_WASM64,
@@ -74,6 +74,15 @@ typedef enum ffi_abi {
 #define FFI_TRAMPOLINE_SIZE 4
 // #define FFI_NATIVE_RAW_API 0
 #define FFI_TARGET_SPECIFIC_VARIADIC 1
+#ifdef __EMSCRIPTEN__
 #define FFI_EXTRA_CIF_FIELDS  unsigned int nfixedargs
+#else
+#define FFI_TARGET_HAS_COMPLEX_TYPE 1
+/* The number of named arguments, and the function from the embedder that
+   calls with this signature (see ffi_wasi.c).  */
+#define FFI_EXTRA_CIF_FIELDS                    \
+  unsigned int nfixedargs;                      \
+  void (*call)(void (*)(void), void *, void *)
+#endif
 
 #endif
