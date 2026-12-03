@@ -13,7 +13,12 @@
 #define _GNU_SOURCE 1
 #include "ffitest.h"
 
-#if defined(__GLIBC__)
+/* The mmap wrapper below must have the same off_t as the mmap it calls
+   through dlsym.  On 32-bit targets whose toolchain selects 64-bit file
+   offsets by default that is not the case (this file's mmap is then
+   really mmap64, while dlsym returns the 32-bit one), so only run the
+   test where off_t cannot differ.  */
+#if defined(__GLIBC__) && defined(__LP64__)
 
 #include <dlfcn.h>
 #include <errno.h>
