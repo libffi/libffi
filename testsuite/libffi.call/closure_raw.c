@@ -9,9 +9,9 @@
    Limitations:	none.
    PR:		GHSA-w6j9-w53f-2857.  */
 
-/* { dg-do run { xfail i686-pc-cygwin } } */
+/* { dg-do run { xfail { i686-pc-cygwin && msvc } } } */
 /* XFAIL: the i686 MSVC native raw-closure path fails at execution; see
-   libffi issue #1074.  */
+   libffi issue #1074.  The i686 Cygwin GCC build passes.  */
 #include "ffitest.h"
 
 /* The raw API can be configured out (e.g. Emscripten builds with
