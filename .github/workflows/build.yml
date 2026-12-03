@@ -617,7 +617,11 @@ jobs:
             HOST: mips-linux-gnu
           - runner: ubuntu-24.04
             HOST: mipsel-linux-gnu
-          - runner: ubuntu-latest
+          # GCC 15 (Ubuntu 26.04) miscompiles cls_3float.c and
+          # nested_struct13.c at -O2 on m68k: after SRA, a float is spilled
+          # as a 12-byte extended value and reloaded as an SFmode word from
+          # the wrong offset (passes with -fno-tree-sra).  Stay on GCC 13.
+          - runner: ubuntu-24.04
             HOST: m68k-linux-gnu
           # ARM soft-float EABI (armel): the armhf job covers only the VFP ABI.
           - runner: ubuntu-latest
