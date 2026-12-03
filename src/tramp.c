@@ -279,7 +279,7 @@ ffi_tramp_get_libffi (void)
   char perm[10], dev[10];
   unsigned long start, end, offset, inode;
   uintptr_t addr = (uintptr_t) tramp_globals.text;
-  int nfields, found, path_off, ret;
+  int nfields, found, path_off, ret, fd;
   char *line = NULL, *path = NULL, *nl;
   size_t line_size = 0;
   struct stat st;
@@ -296,9 +296,20 @@ ffi_tramp_get_libffi (void)
    * that still sees an outer /proc, /proc/<getpid ()>/maps would describe
    * some other process.
    */
-  fp = fopen ("/proc/self/maps", "r");
-  if (fp == NULL)
+  /*
+   * Open it close-on-exec, so that a program another thread execs while we
+   * read does not inherit a descriptor to our address-space layout.
+   */
+  fd = open ("/proc/self/maps", open_flags);
+  if (fd == -1)
     return tramp_failure ();
+  fp = fdopen (fd, "r");
+  if (fp == NULL)
+    {
+      ret = tramp_failure ();
+      close (fd);
+      return ret;
+    }
 
   found = 0;
   inode = 0;
