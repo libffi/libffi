@@ -76,9 +76,13 @@ main (void)
   CHECK (ffi_prep_closure_loc (closure, &cif, handler, NULL, code) == FFI_OK);
   CHECK (((int (*)(void)) code) () == 42);
 
-  /* The code the closure runs must not be writable.  */
+  /* The code the closure runs must not be writable.  Under the 64-bit
+     PowerPC ELFv1 ABI CODE is a function descriptor inside the closure,
+     which is data and stays writable; there is no closure code.  */
   perms_of (code, perms);
+#if !(defined (__powerpc64__) && (!defined (_CALL_ELF) || _CALL_ELF != 2))
   CHECK (perms[1] != 'w');
+#endif
 
   ffi_closure_free (closure);
   printf ("fd shortage ok\n");
