@@ -10,6 +10,10 @@
 
 /* { dg-do run { target *-*-linux* } } */
 /* { dg-options "-pthread" { target *-*-linux* } } */
+/* Emscripten's target is *-*-linux* too, but the test is a no-op there and
+   -pthread makes emcc print messages while it builds its threaded system
+   libraries, which counts as excess errors.  */
+/* { dg-skip-if "threads test is for Linux proper" { wasm*-*-* } } */
 
 #include "ffitest.h"
 
