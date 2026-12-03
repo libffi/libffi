@@ -281,10 +281,12 @@ allocate_to_stack (struct arg_state *state, void *stack,
   size_t nsaa = state->nsaa;
 
   /* Round up the NSAA to the larger of 8 or the natural
-     alignment of the argument's type.  */
+     alignment of the argument's type.  Darwin packs fixed arguments to
+     their natural alignment; variadic ones take pointer-sized slots
+     (8 bytes on arm64, 4 on arm64_32).  */
 #if defined (__APPLE__)
-  if (state->allocating_variadic && alignment < 8)
-    alignment = 8;
+  if (state->allocating_variadic && alignment < sizeof (void *))
+    alignment = sizeof (void *);
 #else
   if (alignment < 8)
     alignment = 8;
