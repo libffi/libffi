@@ -32,6 +32,13 @@
 
 #define STACK_ARG_SIZE(x) FFI_ALIGN(x, FFI_SIZEOF_ARG)
 
+/* STACK_ARG_SIZE, ffi_raw_size and the raw API size their buffers in
+   FFI_SIZEOF_ARG units, while the ports and ffi_ptrarray_to_raw store a
+   whole ffi_arg / ffi_raw per slot.  A port whose ffi_arg is wider than
+   the LONG_MAX-derived default must define FFI_SIZEOF_ARG itself in its
+   ffitarget.h; refuse to build rather than undersize those buffers.  */
+typedef char ffi_check_sizeof_arg[sizeof (ffi_raw) == FFI_SIZEOF_ARG ? 1 : -1];
+
 /* Compute the machine-independent layout of a vector (SIMD) type.
 
    A vector is described exactly like a struct -- arg->elements is a
