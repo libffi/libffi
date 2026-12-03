@@ -1408,10 +1408,17 @@ ffi_closure_unix64_inner(ffi_cif *cif,
 	  argoff += arg_types[i]->size;
 	}
       /* If the argument is in a single register, or two consecutive
-	 integer registers, then we can use that address directly.  */
-      else if (n == 1
-	       || (n == 2 && !(SSE_CLASS_P (classes[0])
-			       || SSE_CLASS_P (classes[1]))))
+	 integer registers, then we can use that address directly,
+	 provided it is aligned enough for the type: the integer slots
+	 are only 8-byte aligned, so e.g. an __int128 starting in %rsi
+	 or %rcx has to be copied.  */
+      else if ((n == 1
+		|| (n == 2 && !(SSE_CLASS_P (classes[0])
+				|| SSE_CLASS_P (classes[1]))))
+	       && ((uintptr_t) (SSE_CLASS_P (classes[0])
+				? (void *) &reg_args->sse[ssecount]
+				: (void *) &reg_args->gpr[gprcount])
+		   & (arg_types[i]->alignment - 1)) == 0)
 	{
 	  /* The argument is in a single register.  */
 	  if (SSE_CLASS_P (classes[0]))
@@ -1425,12 +1432,18 @@ ffi_closure_unix64_inner(ffi_cif *cif,
 	      gprcount += n;
 	    }
 	}
-      /* Otherwise, allocate space to make them consecutive.  */
+      /* Otherwise, allocate space to make them consecutive, aligned
+	 for the type.  */
       else
 	{
-	  char *a = alloca (n * 8);
+	  size_t align = arg_types[i]->alignment;
+	  char *a;
 	  unsigned int j;
 
+	  if (align < 16)
+	    align = 16;
+	  a = alloca (n * 8 + align - 1);
+	  a = (char *) FFI_ALIGN (a, align);
 	  avalue[i] = a;
 	  for (j = 0; j < n; j++, a += 8)
 	    {
