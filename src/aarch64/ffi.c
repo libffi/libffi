@@ -168,6 +168,13 @@ hfa_flatten (const ffi_type *ty, int *kind)
           if (n < 0)
             return -1;
           total += n;
+          /* An HFA or HVA has at most 4 members, and every member seen
+             so far has at least one.  Stop here: the caller refuses any
+             count above 4, and walking on would take time exponential
+             in the nesting depth for a type whose nested aggregates
+             list the same member more than once.  */
+          if (total > 4)
+            return total;
         }
       return total == 0 ? -1 : total;
 
