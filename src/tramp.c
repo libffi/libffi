@@ -57,6 +57,7 @@
 #ifdef __linux__
 #include <linux/limits.h>
 #include <linux/types.h>
+#include <link.h>
 #endif
 #ifdef __CYGWIN__
 #include <limits.h>
@@ -272,6 +273,76 @@ ffi_tramp_fd_is_ours (void)
 	  && st.st_ino == tramp_globals.ino);
 }
 
+#ifdef __linux__
+/*
+ * The name of the loaded object that contains ADDR, as the dynamic loader
+ * recorded it.  It can differ from the kernel's name for the file in
+ * /proc/self/maps, which a process in another mount namespace (an
+ * application sandbox, for instance) may be unable to open.  The main
+ * program has no name in the link map; /proc/self/exe stands for it.
+ *
+ * Only absolute names are accepted.  A relative name was resolved against
+ * the working directory at load time and may name a different file now.
+ */
+struct ffi_tramp_object
+{
+  uintptr_t addr;
+  char *name;
+  size_t name_size;
+  int found;
+};
+
+static int
+ffi_tramp_find_object (struct dl_phdr_info *info, size_t size MAYBE_UNUSED,
+		       void *data)
+{
+  struct ffi_tramp_object *obj = data;
+  size_t i;
+
+  for (i = 0; i < (size_t) info->dlpi_phnum; i++)
+    {
+      const ElfW(Phdr) *phdr = &info->dlpi_phdr[i];
+      uintptr_t start;
+
+      if (phdr->p_type != PT_LOAD)
+	continue;
+
+      start = (uintptr_t) info->dlpi_addr + phdr->p_vaddr;
+      if (obj->addr >= start && obj->addr < start + phdr->p_memsz)
+	{
+	  const char *name = info->dlpi_name;
+
+	  if (name == NULL || *name == '\0')
+	    name = "/proc/self/exe";
+
+	  if (*name == '/'
+	      && strlen (name) < obj->name_size)
+	    {
+	      strcpy (obj->name, name);
+	      obj->found = 1;
+	    }
+	  return 1;
+	}
+    }
+
+  return 0;
+}
+
+static int
+ffi_tramp_loader_path (uintptr_t addr, char *buf, size_t size)
+{
+  struct ffi_tramp_object obj;
+
+  obj.addr = addr;
+  obj.name = buf;
+  obj.name_size = size;
+  obj.found = 0;
+
+  dl_iterate_phdr (ffi_tramp_find_object, &obj);
+  return obj.found;
+}
+#endif /* __linux__ */
+
 static int
 ffi_tramp_get_libffi (void)
 {
@@ -344,7 +415,12 @@ ffi_tramp_get_libffi (void)
   }
   fclose (fp);
 
-  if (!found || *path == '\0' || *path == '\n')
+  /*
+   * If no mapping contains the code table there is nothing to map.  An
+   * empty or unusable path is not final: the loader's name for the object
+   * is tried below, and the temp-file trampoline is the last resort.
+   */
+  if (!found)
     {
       free (line);
       return 0;
@@ -355,10 +431,18 @@ ffi_tramp_get_libffi (void)
   if (nl != NULL)
     *nl = '\0';
 
-  tramp_globals.fd = open (path, open_flags);
+  tramp_globals.fd = -1;
+  if (*path != '\0')
+    {
+      tramp_globals.fd = open (path, open_flags);
+      if (tramp_globals.fd == -1 && tramp_failure () < 0)
+	{
+	  /* Out of descriptors or memory: decide nothing now.  */
+	  free (line);
+	  return -1;
+	}
+    }
   free (line);
-  if (tramp_globals.fd == -1)
-    return tramp_failure ();
 
   /*
    * Verify that the file just opened is the file that backs the mapping we
@@ -369,10 +453,44 @@ ffi_tramp_get_libffi (void)
    * (GHSA-fq46-69xf-x5gf).  Only the inode is compared: the device number in
    * /proc/self/maps does not match stat(2)'s st_dev on btrfs, overlayfs and
    * some other filesystems, so comparing st_dev would reject the real file
-   * there.  On any mismatch, fall back to the temp-file trampoline.
+   * there.  A file that fails this check is not used.
    */
-  if (fstat (tramp_globals.fd, &st) != 0
-      || (unsigned long) st.st_ino != inode)
+  if (tramp_globals.fd != -1
+      && (fstat (tramp_globals.fd, &st) != 0
+	  || (unsigned long) st.st_ino != inode))
+    {
+      close (tramp_globals.fd);
+      tramp_globals.fd = -1;
+    }
+
+#ifdef __linux__
+  if (tramp_globals.fd == -1)
+    {
+      char loader_path[PATH_MAX];
+
+      /*
+       * The maps name is the kernel's name for the file and may not be
+       * usable from this process's mount namespace.  Try the name the
+       * dynamic loader used.  Its inode cannot be compared with the maps
+       * entry (the same file seen through another mount can have another
+       * inode number), so this descriptor is trusted only because
+       * tramp_table_map () compares every code table mapped from it with
+       * the code table in our own text before any trampoline is handed
+       * out.
+       */
+      if (ffi_tramp_loader_path (addr, loader_path, sizeof (loader_path)))
+	{
+	  tramp_globals.fd = open (loader_path, open_flags);
+	  if (tramp_globals.fd == -1 && tramp_failure () < 0)
+	    return -1;
+	}
+    }
+#endif
+
+  if (tramp_globals.fd == -1)
+    return 0;
+
+  if (fstat (tramp_globals.fd, &st) != 0)
     {
       close (tramp_globals.fd);
       tramp_globals.fd = -1;
