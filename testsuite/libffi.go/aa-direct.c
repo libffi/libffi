@@ -18,13 +18,13 @@ void *doit(void)
 int main()
 {
   ffi_cif cif;
-  void *result;
+  ffi_arg result;  /* register-sized: wider than void* on MIPS n32 */
 
   CHECK(ffi_prep_cif(&cif, ABI_NUM, 0, &ffi_type_pointer, NULL) == FFI_OK);
 
   ffi_call_go(&cif, FFI_FN(doit), &result, NULL, &result);
 
-  CHECK(result == &result);
+  CHECK((void *)(uintptr_t)result == &result);
 
   return 0;
 }

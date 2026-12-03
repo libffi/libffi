@@ -469,7 +469,12 @@ void
       void* pstr3 = str3;
       void* pI4 = &I4;
       /*const*/ void* args[] = { &puc1, &pd2, &pstr3, &pI4 };
-      FFI_CALL(cif,vp_vpdpcpsp,args,&vpr);
+      /* The return buffer must be at least an ffi_arg: ffi_arg is wider
+         than void* on ILP32-on-64-bit ABIs (MIPS n32, x32), where libffi
+         stores the full register.  */
+      ffi_arg r;
+      FFI_CALL(cif,vp_vpdpcpsp,args,&r);
+      vpr = (void*)(size_t)r;
     }
   }
   fprintf(out,"->0x%p\n",vpr);
@@ -1377,7 +1382,9 @@ void
     FFI_PREP_CIF(cif,argtypes,ffi_type_slong);
     {
       /*const*/ void* args[] = { &K1, &l9 };
-      FFI_CALL(cif,l_l0K,args,&lr);
+      ffi_arg r;
+      FFI_CALL(cif,l_l0K,args,&r);
+      lr = (long)r;
     }
   }
   fprintf(out,"->%ld\n",lr);
@@ -1394,7 +1401,9 @@ void
     FFI_PREP_CIF(cif,argtypes,ffi_type_slong);
     {
       /*const*/ void* args[] = { &l1, &K1, &l9 };
-      FFI_CALL(cif,l_l1K,args,&lr);
+      ffi_arg r;
+      FFI_CALL(cif,l_l1K,args,&r);
+      lr = (long)r;
     }
   }
   fprintf(out,"->%ld\n",lr);
@@ -1411,7 +1420,9 @@ void
     FFI_PREP_CIF(cif,argtypes,ffi_type_slong);
     {
       /*const*/ void* args[] = { &l1, &l2, &K1, &l9 };
-      FFI_CALL(cif,l_l2K,args,&lr);
+      ffi_arg r;
+      FFI_CALL(cif,l_l2K,args,&r);
+      lr = (long)r;
     }
   }
   fprintf(out,"->%ld\n",lr);
@@ -1428,7 +1439,9 @@ void
     FFI_PREP_CIF(cif,argtypes,ffi_type_slong);
     {
       /*const*/ void* args[] = { &l1, &l2, &l3, &K1, &l9 };
-      FFI_CALL(cif,l_l3K,args,&lr);
+      ffi_arg r;
+      FFI_CALL(cif,l_l3K,args,&r);
+      lr = (long)r;
     }
   }
   fprintf(out,"->%ld\n",lr);
@@ -1445,7 +1458,9 @@ void
     FFI_PREP_CIF(cif,argtypes,ffi_type_slong);
     {
       /*const*/ void* args[] = { &l1, &l2, &l3, &l4, &K1, &l9 };
-      FFI_CALL(cif,l_l4K,args,&lr);
+      ffi_arg r;
+      FFI_CALL(cif,l_l4K,args,&r);
+      lr = (long)r;
     }
   }
   fprintf(out,"->%ld\n",lr);
@@ -1462,7 +1477,9 @@ void
     FFI_PREP_CIF(cif,argtypes,ffi_type_slong);
     {
       /*const*/ void* args[] = { &l1, &l2, &l3, &l4, &l5, &K1, &l9 };
-      FFI_CALL(cif,l_l5K,args,&lr);
+      ffi_arg r;
+      FFI_CALL(cif,l_l5K,args,&r);
+      lr = (long)r;
     }
   }
   fprintf(out,"->%ld\n",lr);
@@ -1479,7 +1496,9 @@ void
     FFI_PREP_CIF(cif,argtypes,ffi_type_slong);
     {
       /*const*/ void* args[] = { &l1, &l2, &l3, &l4, &l5, &l6, &K1, &l9 };
-      FFI_CALL(cif,l_l6K,args,&lr);
+      ffi_arg r;
+      FFI_CALL(cif,l_l6K,args,&r);
+      lr = (long)r;
     }
   }
   fprintf(out,"->%ld\n",lr);

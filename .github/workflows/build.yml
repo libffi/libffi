@@ -580,12 +580,14 @@ jobs:
         run: echo "::notice title=rlgl report::https://libffi.github.io/libffi/reports/${{ github.run_id }}/${{ github.job }}-${{ strategy.job-index }}/"
 
   # ----------------------------------------------------------------------------
-  # Big-endian PowerPC variants have no ready foreign-arch container image, so
-  # cross-compile with a Debian cross toolchain and run the testsuite under
-  # qemu-user (binfmt).  rlgl evaluates on the host.  Add a matrix entry (HOST +
-  # the gcc-<HOST> package, installed by install.sh) to cover more such targets.
+  # Targets with no ready foreign-arch container image: cross-compile with an
+  # Ubuntu cross toolchain and run the testsuite under qemu-user (binfmt).
+  # rlgl evaluates on the host.  Add a matrix entry (HOST + the gcc-<HOST>
+  # package, installed by install.sh) to cover more such targets; optional
+  # gcc_options selects a non-default ABI and extra_packages installs the
+  # multilib it needs.
   build-cross-qemu:
-    name: QEMU-cross ${{ matrix.HOST }}
+    name: QEMU-cross ${{ matrix.HOST }} ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -597,8 +599,33 @@ jobs:
             HOST: powerpc-linux-gnu
           - runner: ubuntu-latest
             HOST: sparc64-linux-gnu
+          # MIPS cross toolchains were dropped from Ubuntu 26.04, so every
+          # MIPS row stays on 24.04.
           - runner: ubuntu-24.04
             HOST: mips64el-linux-gnuabi64
+          # N32 (FFI_N32): mips64el compiler with -mabi=n32 against the n32
+          # multilib from gcc-multilib-*; runs under qemu-mipsn32el.
+          - runner: ubuntu-24.04
+            HOST: mips64el-linux-gnuabi64
+            label: (-mabi=n32)
+            gcc_options: -mabi=n32
+            extra_packages: gcc-multilib-mips64el-linux-gnuabi64 g++-multilib-mips64el-linux-gnuabi64
+          - runner: ubuntu-24.04
+            HOST: mips64-linux-gnuabi64
+          # O32 (FFI_O32), both endians.
+          - runner: ubuntu-24.04
+            HOST: mips-linux-gnu
+          - runner: ubuntu-24.04
+            HOST: mipsel-linux-gnu
+          # GCC 15 (Ubuntu 26.04) miscompiles cls_3float.c and
+          # nested_struct13.c at -O2 on m68k: after SRA, a float is spilled
+          # as a 12-byte extended value and reloaded as an SFmode word from
+          # the wrong offset (passes with -fno-tree-sra).  Stay on GCC 13.
+          - runner: ubuntu-24.04
+            HOST: m68k-linux-gnu
+          # ARM soft-float EABI (armel): the armhf job covers only the VFP ABI.
+          - runner: ubuntu-latest
+            HOST: arm-linux-gnueabi
           # PA-RISC 32-bit (FFI_PA32): exercises the struct-by-value
           # marshalling regression in testsuite/libffi.call/many_small_structs.c.
           - runner: ubuntu-latest
@@ -612,6 +639,8 @@ jobs:
         env:
           HOST: ${{ matrix.HOST }}
           CROSS_QEMU: "1"
+          GCC_OPTIONS: ${{ matrix.gcc_options }}
+          CROSS_QEMU_EXTRA_PACKAGES: ${{ matrix.extra_packages }}
         run: |
           ./.ci/install.sh
           ./.ci/build.sh

@@ -34,6 +34,18 @@
 typedef void *(*mmap_fn) (void *, size_t, int, int, int, off_t);
 static mmap_fn real_mmap;
 
+/* With _FILE_OFFSET_BITS=64 on a 32-bit target (the default for Debian
+   and Ubuntu's 32-bit toolchains since the 64-bit time_t transition),
+   <sys/mman.h> renames the definition below to mmap64, which is also what
+   libffi calls.  Forward to the real function with the same off_t, or the
+   64-bit offset lands in the wrong argument slot and every mapping of the
+   closure file starts at offset 0.  */
+#if defined(_FILE_OFFSET_BITS) && _FILE_OFFSET_BITS == 64
+#define REAL_MMAP_NAME "mmap64"
+#else
+#define REAL_MMAP_NAME "mmap"
+#endif
+
 /* Model a W^X policy: refuse writable and executable mappings.  */
 void *
 mmap (void *addr, size_t length, int prot, int flags, int fd, off_t offset)
@@ -44,7 +56,7 @@ mmap (void *addr, size_t length, int prot, int flags, int fd, off_t offset)
       return MAP_FAILED;
     }
   if (real_mmap == NULL)
-    real_mmap = (mmap_fn) dlsym (RTLD_NEXT, "mmap");
+    real_mmap = (mmap_fn) dlsym (RTLD_NEXT, REAL_MMAP_NAME);
   return real_mmap (addr, length, prot, flags, fd, offset);
 }
 

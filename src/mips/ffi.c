@@ -1297,7 +1297,15 @@ ffi_closure_mips_inner_N32 (ffi_cif *cif,
 	      argp = fpr + argn;
 	      /* the normal args for function holds 8bytes, while here we convert it to ptr */
 	      uint32_t *tmp = (uint32_t *)argp;
+	      /* Each part was saved with s.d, which leaves a single-precision
+	         value in the low half of its 8-byte slot: the first word on
+	         little-endian, the second on big-endian.  */
+#if defined(__MIPSEB__) || defined(_MIPSEB)
+	      tmp[0] = tmp[1];
+	      tmp[1] = tmp[3];
+#else
 	      tmp[1] = tmp[2];
+#endif
 	    }
           avaluep[i] = (char *) argp;
         }
@@ -1400,6 +1408,17 @@ ffi_closure_mips_inner_N32 (ffi_cif *cif,
       memmove ((char *) rvalue + 8 - size, rvalue, size);
       memset (rvalue, 0, 8 - size);
     }
+#else
+  /* A 4-byte struct or complex value comes back in v0, which
+     ffi_closure_N32 loads as a whole ffi_arg.  GCC treats such a value
+     as a 32-bit integer (e.g. extracting a field with sra), and 32-bit
+     operations require their operand sign-extended to 64 bits, so do
+     that here instead of leaving the upper half stale.  */
+  if (!cif->rstruct_flag
+      && (cif->rtype->type == FFI_TYPE_STRUCT
+	  || cif->rtype->type == FFI_TYPE_COMPLEX)
+      && cif->rtype->size == 4)
+    *(ffi_arg *) rvalue = (SINT32) *(UINT32 *) rvalue;
 #endif
 
   return cif->flags >> (FFI_FLAG_BITS * 8);
