@@ -716,8 +716,31 @@ ffi_status FFI_HIDDEN
 ffi_prep_cif_machdep_var(ffi_cif *cif, unsigned int nfixedargs, unsigned int ntotalargs)
 {
   ffi_status status = ffi_prep_cif_machdep (cif);
+  if (status != FFI_OK)
+    return status;
   cif->flags |= AARCH64_FLAG_VARARG;
-  return status;
+
+  /* A Windows variadic call passes HFAs and HVAs larger than 16 bytes
+     by invisible reference like any other composite (see ffi_call_int).
+     ffi_prep_cif_machdep only reserved the extra slab space for that
+     (pointer slot plus padding, see there) for non-HFA composites, so
+     charge it here for the HFAs and HVAs too.  */
+  if (cif->abi == FFI_WIN64)
+    {
+      size_t bytes = cif->bytes;
+      unsigned int i;
+
+      for (i = 0; i < cif->nargs; i++)
+	{
+	  ffi_type *ty = cif->arg_types[i];
+	  if (ty->size > 16 && is_vfp_type (ty))
+	    bytes += 16;
+	}
+      if (bytes > INT_MAX)
+	return FFI_BAD_TYPEDEF;
+      cif->bytes = (unsigned) FFI_ALIGN (bytes, 16);
+    }
+  return FFI_OK;
 }
 #endif /* __APPLE__ */
 
@@ -835,35 +858,25 @@ ffi_call_int (ffi_cif *cif, void (*fn)(void), void *orig_rvalue,
 	case FFI_TYPE_VECTOR:
 	case FFI_TYPE_COMPLEX:
 	  {
-	    h = is_vfp_type (ty);
+	    /* Windows variadic calls do not use the V registers and give
+	       HFAs and HVAs no special treatment: floating-point scalars
+	       and composites are passed like integer composites of the
+	       same size (by reference above 16 bytes, otherwise in X
+	       registers or on the stack).  */
+	    h = (cif->abi == FFI_WIN64 && isvariadic) ? 0 : is_vfp_type (ty);
 	    if (h)
 	      {
-              int elems = 4 - (h & 3);
-              if (cif->abi == FFI_WIN64 && isvariadic)
-              {
-                if (state.ngrn + elems <= N_X_ARG_REG)
-                {
-                  dest = &context->x[state.ngrn];
-                  state.ngrn += elems;
-                  extend_hfa_type(dest, a, h);
-                  break;
-                }
-                state.nsrn = N_X_ARG_REG;
-                dest = allocate_to_stack(&state, stack, ty->alignment, s);
-              }
-              else
-              {
-                if (state.nsrn + elems <= N_V_ARG_REG)
-                {
-                  dest = &context->v[state.nsrn];
-                  state.nsrn += elems;
-                  extend_hfa_type (dest, a, h);
-                  break;
-                }
-                state.nsrn = N_V_ARG_REG;
-                dest = (char *)allocate_to_stack (&state, stack, ty->alignment, s)
-                       + (t == FFI_TYPE_FLOAT ? BE (sizeof (UINT64) - s) : 0);
-              }
+		int elems = 4 - (h & 3);
+		if (state.nsrn + elems <= N_V_ARG_REG)
+		  {
+		    dest = &context->v[state.nsrn];
+		    state.nsrn += elems;
+		    extend_hfa_type (dest, a, h);
+		    break;
+		  }
+		state.nsrn = N_V_ARG_REG;
+		dest = (char *)allocate_to_stack (&state, stack, ty->alignment, s)
+		       + (t == FFI_TYPE_FLOAT ? BE (sizeof (UINT64) - s) : 0);
 	      }
 	    else if (s > 16)
 	      {
@@ -1130,52 +1143,32 @@ ffi_closure_SYSV_inner (ffi_cif *cif,
 	case FFI_TYPE_STRUCT:
 	case FFI_TYPE_VECTOR:
 	case FFI_TYPE_COMPLEX:
-	  h = is_vfp_type (ty);
+	  /* As in ffi_call_int: a Windows variadic call passes HFAs and
+	     HVAs like any other composite, never in the V registers.  */
+	  h = (cif->abi == FFI_WIN64 && isvariadic) ? 0 : is_vfp_type (ty);
 	  if (h)
 	    {
 	      n = 4 - (h & 3);
-              if (cif->abi == FFI_WIN64 && isvariadic)
-                {
-                  if (state.ngrn + n <= N_X_ARG_REG)
-                    {
-                      void *reg = &context->x[state.ngrn];
-                      state.ngrn += (unsigned int)n;
+	      if (state.nsrn + n <= N_V_ARG_REG)
+		{
+		  void *reg = &context->v[state.nsrn];
+		  state.nsrn += (unsigned int)n;
 
-                      /* Eeek! We need a pointer to the structure, however the
-                       homogeneous float elements are being passed in individual
-                       registers, therefore for float and double the structure
-                       is not represented as a contiguous sequence of bytes in
-                       our saved register context.  We don't need the original
-                       contents of the register storage, so we reformat the
-                       structure into the same memory.  */
-                      avalue[i] = compress_hfa_type(reg, reg, h);
-                    }
-                  else
-                    {
-                      state.ngrn = N_X_ARG_REG;
-                      state.nsrn = N_V_ARG_REG;
-                      avalue[i] = (char *)allocate_to_stack (&state, stack,
-                                                             ty->alignment, s)
-                                  + (t == FFI_TYPE_FLOAT ? BE (sizeof (UINT64) - s) : 0);
-                    }
-                }
-              else
-                {
-                  if (state.nsrn + n <= N_V_ARG_REG)
-                    {
-                      void *reg = &context->v[state.nsrn];
-                      state.nsrn += (unsigned int)n;
-                      avalue[i] = compress_hfa_type(reg, reg, h);
-                    }
-                  else
-                    {
-                      state.nsrn = N_V_ARG_REG;
-                      avalue[i] = (char *)allocate_to_stack (&state, stack,
-                                                             ty->alignment, s)
-                                  + (t == FFI_TYPE_FLOAT ? BE (sizeof (UINT64) - s) : 0);
-                    }
-                }
-            }
+		  /* The homogeneous elements are passed in individual
+		     registers, so the structure is not a contiguous
+		     sequence of bytes in the saved register context.
+		     We don't need the original register contents, so
+		     reformat the structure into the same memory.  */
+		  avalue[i] = compress_hfa_type (reg, reg, h);
+		}
+	      else
+		{
+		  state.nsrn = N_V_ARG_REG;
+		  avalue[i] = (char *)allocate_to_stack (&state, stack,
+							 ty->alignment, s)
+			      + (t == FFI_TYPE_FLOAT ? BE (sizeof (UINT64) - s) : 0);
+		}
+	    }
           else if (s > 16)
             {
               /* Replace Composite type of size greater than 16 with a
