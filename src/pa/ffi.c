@@ -648,7 +648,13 @@ ffi_status ffi_closure_inner_pa32(ffi_closure *closure, UINT32 *stack)
    cif specifies the argument and result types for fun.
    The cif must already be prep'ed.  */
 
+#ifdef PA_LINUX
+/* Hidden, so that the function descriptor read below is the final one;
+   see linux.S.  */
+extern void ffi_closure_pa32(void) FFI_HIDDEN;
+#else
 extern void ffi_closure_pa32(void);
+#endif
 
 ffi_status
 ffi_prep_closure_loc (ffi_closure* closure,
