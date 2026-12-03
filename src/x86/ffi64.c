@@ -453,15 +453,32 @@ examine_argument (ffi_type *type, enum x86_64_reg_class classes[MAX_CLASSES],
    passes it in memory, Clang in %xmm0.  libffi cannot tell which convention
    the target function was compiled for, so it accepts only the shapes both
    compilers agree on and this port implements: 16-byte vectors, and 8-byte
-   vectors other than <1 x double>.  Everything else is FFI_BAD_TYPEDEF.  */
+   vectors other than <1 x double>.  Everything else is FFI_BAD_TYPEDEF.
+
+   The same walk also bounds the work classify_argument does for TY.  An
+   aggregate may list one element type several times, so a type nested K
+   levels deep can expand to 2^K elements although it is described by K+1
+   ffi_types (CPython's ctypes describes a union that way, and the size of
+   such a union does not grow with its depth).  classify_argument walks the
+   expanded tree on every ffi_call and closure entry.  Count the elements
+   visited in *VISITS_LEFT and treat TY as unsupported once that runs out.
+   Aggregates larger than 64 bytes are always passed in memory, whatever
+   their members, so neither this walk nor classify_argument (which stops
+   at 32 bytes) descends into them, and the budget only limits aggregates
+   that are degenerate in this way.  */
+
+#define MAX_CLASSIFY_VISITS 65536
 
 static int
-vector_type_unsupported (ffi_type *ty)
+type_unsupported (ffi_type *ty, unsigned *visits_left)
 {
   ffi_type **p;
 
   if (ty == NULL)
     return 0;
+  if (*visits_left == 0)
+    return 1;
+  --*visits_left;
   if (ty->type == FFI_TYPE_VECTOR)
     {
       if (ty->size == 16)
@@ -470,11 +487,19 @@ vector_type_unsupported (ffi_type *ty)
 	return 0;
       return 1;
     }
-  if (ty->type == FFI_TYPE_STRUCT && ty->elements != NULL)
+  if (ty->type == FFI_TYPE_STRUCT && ty->elements != NULL && ty->size <= 64)
     for (p = ty->elements; *p != NULL; p++)
-      if (vector_type_unsupported (*p))
+      if (type_unsupported (*p, visits_left))
 	return 1;
   return 0;
+}
+
+static int
+vector_type_unsupported (ffi_type *ty)
+{
+  unsigned visits_left = MAX_CLASSIFY_VISITS;
+
+  return type_unsupported (ty, &visits_left);
 }
 
 /* Perform machine dependent cif processing.  */
@@ -509,7 +534,8 @@ ffi_prep_cif_machdep (ffi_cif *cif)
      x86-64 System V convention is undefined (see vector_type_unsupported).
      Doing it here, before any classification, keeps libffi from silently
      marshalling such a value the wrong way -- which for <1 x double> turns a
-     caller's integer argument into the store address of the result.  */
+     caller's integer argument into the store address of the result.  This
+     also rejects aggregates too degenerate to classify in bounded time.  */
   if (vector_type_unsupported (rtype))
     return FFI_BAD_TYPEDEF;
   for (i = 0, avn = cif->nargs; i < avn; i++)
