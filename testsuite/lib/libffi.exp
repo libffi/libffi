@@ -29,6 +29,15 @@ proc check_effective_target_gccbug { } {
     return $has_gccbug
 }
 
+# True when the tests are compiled with Microsoft's C compiler (cl.exe),
+# so a test can xfail an MSVC-only problem without also expecting a failure
+# from GCC on the same target triplet (DejaGnu reports the i686 MSVC build
+# as i686-pc-cygwin, like the native Cygwin GCC build).
+proc check_effective_target_msvc { } {
+    global compiler_vendor
+    return [string match $compiler_vendor "microsoft"]
+}
+
 # True when this is a powerpc64 linux target whose compiler makes long double
 # 128 bits wide.  A few tests pin -mlong-double-128 to exercise the IBM-128
 # paths, but they may only do so when the library they link against was built
