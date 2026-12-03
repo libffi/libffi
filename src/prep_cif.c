@@ -27,6 +27,7 @@
 #include <ffi.h>
 #include <ffi_common.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Round up to FFI_SIZEOF_ARG. */
 
@@ -199,22 +200,71 @@ initialize_aggregate (ffi_type *arg, size_t *offsets)
    nested more deeply than FFI_MAX_AGGREGATE_NESTING is reported as
    containing a vector too, so that it is rejected with FFI_BAD_TYPEDEF
    instead of exhausting the stack here.  */
+/* The aggregates type_contains_vector_1 has already entered while
+   checking one type.  A struct type may be listed as a member any number
+   of times, and a struct nested N levels deep whose members share a type
+   is reachable along 2^N paths, so without this the walk would take time
+   exponential in the nesting depth.  The inline
+   buffer covers ordinary types without allocating.  */
+struct vector_scan
+{
+  ffi_type **seen;
+  size_t count, capacity;
+  ffi_type *inline_seen[16];
+};
+
+/* Returns 1 if TY is or contains a vector, or cannot be checked, and 0
+   otherwise.  Each aggregate is entered once, however many paths lead to
+   it: one already in SCAN is either being walked or was walked without
+   finding a vector (the search stops at the first one), so it is
+   skipped.  */
 static int
-type_contains_vector_1 (ffi_type *ty, unsigned int depth)
+type_contains_vector_1 (ffi_type *ty, unsigned int depth,
+			struct vector_scan *scan)
 {
   ffi_type **p;
+  size_t i;
 
   if (ty == NULL)
     return 0;
   if (ty->type == FFI_TYPE_VECTOR)
     return 1;
-  if (ty->type == FFI_TYPE_STRUCT && ty->elements != NULL)
+  if (ty->type != FFI_TYPE_STRUCT || ty->elements == NULL)
+    return 0;
+  if (depth >= FFI_MAX_AGGREGATE_NESTING)
+    return 1;
+
+  for (i = 0; i < scan->count; i++)
+    if (scan->seen[i] == ty)
+      return 0;
+  if (scan->count == scan->capacity)
     {
-      if (depth >= FFI_MAX_AGGREGATE_NESTING)
+      size_t capacity = 2 * scan->capacity;
+      ffi_type **seen;
+
+      if (scan->seen == scan->inline_seen)
+	{
+	  seen = malloc (capacity * sizeof (ffi_type *));
+	  if (seen != NULL)
+	    memcpy (seen, scan->inline_seen, sizeof (scan->inline_seen));
+	}
+      else
+	seen = realloc (scan->seen, capacity * sizeof (ffi_type *));
+      if (UNLIKELY (seen == NULL))
+	/* Refuse a type that cannot be checked.  */
 	return 1;
-      for (p = ty->elements; *p != NULL; p++)
-	if (type_contains_vector_1 (*p, depth + 1))
-	  return 1;
+      scan->seen = seen;
+      scan->capacity = capacity;
+    }
+  scan->seen[scan->count++] = ty;
+
+  for (p = ty->elements; *p != NULL; p++)
+    {
+      /* An emulated array repeats one member; look at it once.  */
+      if (p != ty->elements && *p == *(p - 1))
+	continue;
+      if (type_contains_vector_1 (*p, depth + 1, scan))
+	return 1;
     }
   return 0;
 }
@@ -222,7 +272,18 @@ type_contains_vector_1 (ffi_type *ty, unsigned int depth)
 int FFI_HIDDEN
 ffi_type_contains_vector (ffi_type *ty)
 {
-  return type_contains_vector_1 (ty, 0);
+  struct vector_scan scan;
+  int found;
+
+  scan.seen = scan.inline_seen;
+  scan.count = 0;
+  scan.capacity = sizeof (scan.inline_seen) / sizeof (scan.inline_seen[0]);
+
+  found = type_contains_vector_1 (ty, 0, &scan);
+
+  if (scan.seen != scan.inline_seen)
+    free (scan.seen);
+  return found;
 }
 
 #ifndef __CRIS__
