@@ -1089,6 +1089,32 @@ segment_holding_code (mstate m, char* addr)
 
 #endif /* !(defined(_WIN32) || defined(__OS2__)) || defined (__CYGWIN__) || defined(__INTERIX) */
 
+/* Return nonzero if PTR lies in one of dlmalloc's segments, storing the
+   distance to its executable view in *EXEC_OFFSET.  dlmalloc and dlfree
+   relink the segment list and unmap segments that hold its records, so
+   it may only be walked with the allocator lock held, and a record is
+   not valid once the lock is dropped.  */
+static int
+closure_exec_offset (void *ptr, ptrdiff_t *exec_offset)
+{
+  msegmentptr seg;
+  int found = 0;
+
+  ensure_initialization ();
+  if (!PREACTION (gm))
+    {
+      seg = segment_holding (gm, ptr);
+      if (seg)
+	{
+	  found = 1;
+	  *exec_offset = seg->exec_offset;
+	}
+      POSTACTION (gm);
+    }
+
+  return found;
+}
+
 /* Allocate a chunk of memory with the given size.  Returns a pointer
    to the writable address, and sets *CODE to the executable
    corresponding virtual address.  */
@@ -1096,6 +1122,7 @@ void *
 ffi_closure_alloc (size_t size, void **code)
 {
   void *ptr, *ftramp;
+  ptrdiff_t exec_offset = 0;
 
   if (!code)
     return NULL;
@@ -1104,9 +1131,8 @@ ffi_closure_alloc (size_t size, void **code)
 
   if (ptr)
     {
-      msegmentptr seg = segment_holding (gm, ptr);
-
-      *code = FFI_FN (add_segment_exec_offset (ptr, seg));
+      closure_exec_offset (ptr, &exec_offset);
+      *code = FFI_FN ((char *) ptr + exec_offset);
       if (!ffi_tramp_is_supported ())
         return ptr;
 
@@ -1126,15 +1152,16 @@ ffi_closure_alloc (size_t size, void **code)
 void *
 ffi_data_to_code_pointer (void *data)
 {
-  msegmentptr seg = segment_holding (gm, data);
+  ptrdiff_t exec_offset;
+
   /* We expect closures to be allocated with ffi_closure_alloc(), in
-     which case seg will be non-NULL.  However, some users take on the
+     which case they lie in a segment.  However, some users take on the
      burden of managing this memory themselves, in which case this
      we'll just return data. */
-  if (seg)
+  if (closure_exec_offset (data, &exec_offset))
     {
       if (!ffi_tramp_is_supported ())
-        return add_segment_exec_offset (data, seg);
+        return (char *) data + exec_offset;
       return ffi_tramp_get_addr (((ffi_closure *) data)->ftramp);
     }
   else
@@ -1149,10 +1176,16 @@ void
 ffi_closure_free (void *ptr)
 {
 #if FFI_CLOSURE_FREE_CODE
-  msegmentptr seg = segment_holding_code (gm, ptr);
+  msegmentptr seg;
 
-  if (seg)
-    ptr = sub_segment_exec_offset (ptr, seg);
+  ensure_initialization ();
+  if (!PREACTION (gm))
+    {
+      seg = segment_holding_code (gm, ptr);
+      if (seg)
+	ptr = sub_segment_exec_offset (ptr, seg);
+      POSTACTION (gm);
+    }
 #endif
   if (ffi_tramp_is_supported ())
     ffi_tramp_free (((ffi_closure *) ptr)->ftramp);
@@ -1163,8 +1196,9 @@ ffi_closure_free (void *ptr)
 int
 ffi_tramp_is_present (void *ptr)
 {
-  msegmentptr seg = segment_holding (gm, ptr);
-  return seg != NULL && ffi_tramp_is_supported();
+  ptrdiff_t exec_offset;
+
+  return closure_exec_offset (ptr, &exec_offset) && ffi_tramp_is_supported();
 }
 
 # else /* ! FFI_MMAP_EXEC_WRIT */
