@@ -733,10 +733,12 @@ aix_generic_size_bound (const ffi_type *s, size_t *align_bound)
 
 /* Adjust the size of S to be correct for AIX.
    Word-align double unless it is the first member of a structure recursively.
+   Store the offsets of the members of S in OFFSETS unless it is NULL.
    Return non-zero if we found a recursive first member aggregate of interest. */
 
 static int
-aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member)
+aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member,
+			    size_t *offsets)
 {
   int i, nested_first_member=0, final_align, rc=0;
   int first_member_align=0, member_align=1;
@@ -757,9 +759,9 @@ aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member)
       /* nested aggregates layout differently on AIX, so take a copy of the type */
       p = *(s->elements[i]);
       if (i == 0)
-        nested_first_member = aix_adjust_aggregate_sizes(&p, outer_most_type_or_first_member);
+        nested_first_member = aix_adjust_aggregate_sizes(&p, outer_most_type_or_first_member, NULL);
       else
-        aix_adjust_aggregate_sizes(&p, 0);
+        aix_adjust_aggregate_sizes(&p, 0, NULL);
       align = p.alignment;
       if (i == 0)
         first_member_align = align;
@@ -767,7 +769,10 @@ aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member)
         align = 4;
       if (align > member_align)
         member_align = align;
-      size = FFI_ALIGN(size, align) + p.size;
+      size = FFI_ALIGN(size, align);
+      if (offsets != NULL)
+        offsets[i] = size;
+      size += p.size;
     }
 
   /* Recompute the alignment from the members, as done for the size: S may be
@@ -802,6 +807,22 @@ aix_adjust_aggregate_sizes (ffi_type *s, int outer_most_type_or_first_member)
   return rc;
 }
 
+#ifdef FFI_TARGET_SPECIFIC_STRUCT_LAYOUT
+/* For ffi_get_struct_offsets.  S has the machine-independent layout;
+   give it the size that ffi_prep_cif_machdep would on AIX and store the
+   offsets of its members in OFFSETS.  The alignment
+   of S is not raised to 8 as it is for the types of a cif, so that S can
+   still be nested as a later member of another struct at the offset the
+   compiler uses; the AIX call path does not read it.  */
+ffi_status FFI_HIDDEN
+ffi_adjust_struct_layout_machdep (ffi_abi abi, ffi_type *s, size_t *offsets)
+{
+  if (abi == FFI_AIX)
+    aix_adjust_aggregate_sizes (s, 0, offsets);
+  return FFI_OK;
+}
+#endif
+
 /* Perform machine dependent cif processing.  */
 ffi_status
 ffi_prep_cif_machdep (ffi_cif *cif)
@@ -827,9 +848,9 @@ ffi_prep_cif_machdep (ffi_cif *cif)
 
   if (cif->abi == FFI_AIX)
     {
-      aix_adjust_aggregate_sizes (cif->rtype, 1);
+      aix_adjust_aggregate_sizes (cif->rtype, 1, NULL);
       for (i = 0; i < cif->nargs; i++)
-	aix_adjust_aggregate_sizes (cif->arg_types[i], 1);
+	aix_adjust_aggregate_sizes (cif->arg_types[i], 1, NULL);
     }
 
   /* Space for the frame pointer, callee's LR, CR, etc, and for

@@ -154,6 +154,12 @@ struct_passed_as_elements (call_builder *cb, ffi_type *top)
 	return ret;
       if (!IS_FLOAT (fields[0]->type) && !IS_FLOAT (fields[1]->type))
 	return ret;
+      /* The second field must lie within the aggregate.  It does not when
+	 the caller supplied the size to emulate a union whose members
+	 overlap; the psABI passes unions in integer registers.  */
+      if (FFI_ALIGN (fields[0]->size, fields[1]->alignment) + fields[1]->size
+	  > top->size)
+	return ret;
 
       ret.type1 = fields[0]->type;
       ret.type2 = fields[1]->type;
@@ -249,18 +255,28 @@ unmarshal_atom (call_builder *cb, int type, void *data)
 
   switch (type)
     {
+    /* Store each integer at its own width: DATA may point into the middle
+       of a struct, so a full-register store could run past its end.  */
     case FFI_TYPE_UINT8:
     case FFI_TYPE_SINT8:
+      *(uint8_t *) data = value;
+      break;
     case FFI_TYPE_UINT16:
     case FFI_TYPE_SINT16:
+      *(uint16_t *) data = value;
+      break;
     case FFI_TYPE_UINT32:
     case FFI_TYPE_SINT32:
+      *(uint32_t *) data = value;
+      break;
 #if __SIZEOF_POINTER__ == 8
     case FFI_TYPE_UINT64:
     case FFI_TYPE_SINT64:
+      *(uint64_t *) data = value;
+      break;
 #endif
     case FFI_TYPE_POINTER:
-      *(ffi_arg *)data = value;
+      *(size_t *) data = value;
       break;
     default:
       FFI_ASSERT (0);
@@ -397,7 +413,12 @@ unmarshal (call_builder *cb, ffi_type *type, int var, void *data)
     }
   else if (IS_INT (type->type) || type->type == FFI_TYPE_POINTER)
     {
-      unmarshal_atom (cb, type->type, data);
+      /* A scalar integer has a whole slot of its own (a closure
+	 argument's storage, or a result at least as wide as ffi_arg), so
+	 store the full register as this port always has: closure handlers
+	 may read a narrow argument as an ffi_arg.  Only members of a
+	 struct passed as elements must be stored at their own width.  */
+      unmarshal_atom (cb, FFI_TYPE_POINTER, data);
       return data;
     }
   else
@@ -492,7 +513,14 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
       FFI_ALIGN(2 * sizeof(size_t) * (cif->nargs - 3), STKALIGN);
 
   size_t rval_bytes = 0;
-  if (rvalue == NULL && cif->rtype->size > 2 * __SIZEOF_POINTER__)
+  call_builder cb;
+  cb.used_float = cb.used_integer = 0;
+  int return_by_ref = passed_by_ref (&cb, cif->rtype, 0);
+  /* A discarded return value only needs scratch space if the callee
+     writes it through a hidden pointer.  One returned in registers,
+     which may be larger than 2*GRLEN when it is passed as elements,
+     is simply not unmarshalled.  */
+  if (rvalue == NULL && return_by_ref)
     rval_bytes = FFI_ALIGN (cif->rtype->size, STKALIGN);
   size_t alloc_size = extra_bytes + rval_bytes + arg_bytes + sizeof (call_context);
 
@@ -512,14 +540,18 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
   if (rval_bytes)
     rvalue = (void *) (alloc_base + extra_bytes);
 
-  call_builder cb;
-  cb.used_float = cb.used_integer = 0;
   cb.aregs = (call_context *) (alloc_base + extra_bytes + rval_bytes + arg_bytes);
   cb.used_stack = (size_t *)((char *) alloc_base);
   cb.stack = (size_t *)((char *) alloc_base + extra_bytes + rval_bytes);
   cb.struct_area_used = 0;
 
-  int return_by_ref = passed_by_ref (&cb, cif->rtype, 0);
+  /* ffi_call_asm loads every argument register from this image, and
+     $a0, $a1, $fa0 and $fa1 are also the return registers.  Clear it, so
+     that registers which carry no argument do not pass stale stack
+     contents to the callee or back into a struct result the callee only
+     partly writes.  */
+  memset (cb.aregs, 0, sizeof (call_context));
+
   if (return_by_ref)
     cb.aregs->a[cb.used_integer++] = (size_t)rvalue;
 
@@ -532,7 +564,32 @@ ffi_call_int (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue,
 
   cb.used_float = cb.used_integer = 0;
   if (!return_by_ref && rvalue && cif->rtype->type != FFI_TYPE_VOID)
-    unmarshal (&cb, cif->rtype, 0, rvalue);
+    {
+      if (IS_INT (cif->rtype->type)
+	  && cif->rtype->size < sizeof (ffi_arg))
+	{
+	  /* Integer types smaller than ffi_arg need to be extended.  */
+	  switch (cif->rtype->type)
+	    {
+	    case FFI_TYPE_SINT8:
+	    case FFI_TYPE_SINT16:
+	    case FFI_TYPE_SINT32:
+	      unmarshal_atom (&cb, (sizeof (ffi_arg) > 4
+				    ? FFI_TYPE_SINT64 : FFI_TYPE_SINT32),
+			      rvalue);
+	      break;
+	    case FFI_TYPE_UINT8:
+	    case FFI_TYPE_UINT16:
+	    case FFI_TYPE_UINT32:
+	      unmarshal_atom (&cb, (sizeof (ffi_arg) > 4
+				    ? FFI_TYPE_UINT64 : FFI_TYPE_UINT32),
+			      rvalue);
+	      break;
+	    }
+	}
+      else
+	unmarshal (&cb, cif->rtype, 0, rvalue);
+    }
 }
 
 void
