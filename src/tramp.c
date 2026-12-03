@@ -182,11 +182,13 @@ static struct tramp_globals tramp_globals;
  * The trampoline file is the file used to map the trampoline code table into
  * the address space of a process. There are two ways to get this file:
  *
- * - From the OS. E.g., on Linux, /proc/<pid>/maps lists all the memory
- *   mappings for <pid>. For file-backed mappings, maps supplies the file name
- *   and the file offset. Using this, we can locate the mapping that maps
- *   libffi and get the path to the libffi binary. And, we can compute the
- *   offset of the trampoline code table within that binary.
+ * - From the OS. E.g., on Linux, /proc/self/maps lists all the memory
+ *   mappings of the process. For file-backed mappings, maps supplies the
+ *   file name and the file offset. Using this, we can locate the mapping
+ *   that maps libffi and get the path to the libffi binary. And, we can
+ *   compute the offset of the trampoline code table within that binary.
+ *   Each code table mapped from the file is compared with the code table in
+ *   the text segment before it is used.
  *
  * - Else, if we can create a temporary file, we can write the trampoline code
  *   table from the text segment into the temporary file.
@@ -203,21 +205,16 @@ static int tramp_table_alloc (void);
 
 #if defined (__linux__) || defined (__CYGWIN__)
 
-/* Stringify a macro value for use in a scanf field-width specifier.  */
-#define FFI_TRAMP_STR_(x) #x
-#define FFI_TRAMP_STR(x)  FFI_TRAMP_STR_(x)
-
 static int
 ffi_tramp_get_libffi (void)
 {
   FILE *fp;
-  /* `line' holds one /proc/<pid>/maps line; its path field can be up to
-     PATH_MAX bytes.  `file' holds the /proc/<pid>/maps path opened first.  */
-  char file[PATH_MAX+1], line[PATH_MAX+100], perm[10], dev[10];
+  char perm[10], dev[10];
   unsigned long start, end, offset, inode;
   uintptr_t addr = (uintptr_t) tramp_globals.text;
   int nfields, found, path_off;
-  char *path = NULL, *nl;
+  char *line = NULL, *path = NULL, *nl;
+  size_t line_size = 0;
   struct stat st;
   int open_flags = O_RDONLY;
 
@@ -225,17 +222,28 @@ ffi_tramp_get_libffi (void)
   open_flags |= O_CLOEXEC;
 #endif
 
-  snprintf (file, sizeof (file), "/proc/%d/maps", getpid());
-  fp = fopen (file, "r");
+  /*
+   * Use /proc/self rather than /proc/<getpid ()>.  getpid () is relative to
+   * the caller's PID namespace, while the numbered entries of a procfs
+   * mount belong to the namespace it was mounted for, so in a PID namespace
+   * that still sees an outer /proc, /proc/<getpid ()>/maps would describe
+   * some other process.
+   */
+  fp = fopen ("/proc/self/maps", "r");
   if (fp == NULL)
     return 0;
 
   found = 0;
   inode = 0;
-  while (feof (fp) == 0) {
-    if (fgets (line, sizeof (line), fp) == 0)
-      break;
-
+  /*
+   * Read whole lines.  The kernel prints a mapping's path however long it
+   * is, so with a fixed-size buffer a long line would come back in pieces,
+   * and the later pieces, whose text comes from directory names anybody
+   * may choose, would be parsed as entries of their own.
+   * The kernel escapes newlines in names, so every
+   * line read here starts with fields written by the kernel.
+   */
+  while (getline (&line, &line_size, fp) != -1) {
     /*
      * Parse the six fixed fields and record where the path begins with %n.
      * The path is taken as the rest of the line rather than with a "%s"
@@ -258,8 +266,11 @@ ffi_tramp_get_libffi (void)
   }
   fclose (fp);
 
-  if (!found || path == NULL || *path == '\0' || *path == '\n')
-    return 0;
+  if (!found || *path == '\0' || *path == '\n')
+    {
+      free (line);
+      return 0;
+    }
 
   /* Drop the trailing newline so the path can be opened.  */
   nl = strchr (path, '\n');
@@ -267,6 +278,7 @@ ffi_tramp_get_libffi (void)
     *nl = '\0';
 
   tramp_globals.fd = open (path, open_flags);
+  free (line);
   if (tramp_globals.fd == -1)
     return 0;
 
@@ -277,7 +289,7 @@ ffi_tramp_get_libffi (void)
    * another file, between reading the maps line and the open, letting an
    * attacker substitute the bytes libffi maps as executable trampoline code
    * (GHSA-fq46-69xf-x5gf).  Only the inode is compared: the device number in
-   * /proc/<pid>/maps does not match stat(2)'s st_dev on btrfs, overlayfs and
+   * /proc/self/maps does not match stat(2)'s st_dev on btrfs, overlayfs and
    * some other filesystems, so comparing st_dev would reject the real file
    * there.  On any mismatch, fall back to the temp-file trampoline.
    */
@@ -449,6 +461,21 @@ tramp_table_map (struct tramp_table *table)
       (void) munmap (addr, tramp_globals.map_size * 2);
       return 0;
     }
+
+  /*
+   * Every trampoline handed out from this table will run the bytes just
+   * mapped, so make sure they are the trampoline code table and not
+   * whatever another file holds at that offset.  The file was found by
+   * name and is kept open by descriptor number, and either can end up
+   * referring to a file libffi did not mean to use.
+   */
+  if (memcmp (table->code_table, tramp_globals.text,
+	      tramp_globals.map_size) != 0)
+    {
+      (void) munmap (addr, tramp_globals.map_size * 2);
+      return 0;
+    }
+
   table->parm_table = table->code_table + tramp_globals.map_size;
   return 1;
 }
