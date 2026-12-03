@@ -48,6 +48,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -211,6 +212,33 @@ static int tramp_table_alloc (void);
 #if defined (__linux__) || defined (__CYGWIN__)
 
 /*
+ * Setting up static trampolines can fail because they cannot be used in this
+ * process at all (e.g., no /proc and no temporary file that can be mapped
+ * PROT_EXEC), or because the process was out of file descriptors or memory
+ * at that moment.  Only the former may be remembered as "not supported":
+ * caching the latter would put every closure of the process in writable and
+ * executable memory after a shortage that lasted for one call.
+ *
+ * The functions below return 1 on success, 0 if static trampolines cannot be
+ * used, and -1 if they could not be set up this time.  This function
+ * classifies the failure of the call that just set errno.
+ */
+static int
+tramp_failure (void)
+{
+  switch (errno)
+    {
+    case EMFILE:
+    case ENFILE:
+    case ENOMEM:
+    case EAGAIN:
+      return -1;
+    default:
+      return 0;
+    }
+}
+
+/*
  * Record which file tramp_globals.fd refers to.
  */
 static int
@@ -251,7 +279,7 @@ ffi_tramp_get_libffi (void)
   char perm[10], dev[10];
   unsigned long start, end, offset, inode;
   uintptr_t addr = (uintptr_t) tramp_globals.text;
-  int nfields, found, path_off;
+  int nfields, found, path_off, ret;
   char *line = NULL, *path = NULL, *nl;
   size_t line_size = 0;
   struct stat st;
@@ -270,7 +298,7 @@ ffi_tramp_get_libffi (void)
    */
   fp = fopen ("/proc/self/maps", "r");
   if (fp == NULL)
-    return 0;
+    return tramp_failure ();
 
   found = 0;
   inode = 0;
@@ -319,7 +347,7 @@ ffi_tramp_get_libffi (void)
   tramp_globals.fd = open (path, open_flags);
   free (line);
   if (tramp_globals.fd == -1)
-    return 0;
+    return tramp_failure ();
 
   /*
    * Verify that the file just opened is the file that backs the mapping we
@@ -346,13 +374,13 @@ ffi_tramp_get_libffi (void)
    * Allocate a trampoline table just to make sure that the trampoline code
    * table can be mapped.
    */
-  if (!tramp_table_alloc ())
+  ret = tramp_table_alloc ();
+  if (ret <= 0)
     {
       close (tramp_globals.fd);
       tramp_globals.fd = -1;
-      return 0;
     }
-  return 1;
+  return ret;
 }
 
 #endif /* defined (__linux__) || defined (__CYGWIN__) */
@@ -404,9 +432,15 @@ static int
 ffi_tramp_get_temp_file (void)
 {
   ssize_t count;
+  int ret;
 
   tramp_globals.offset = 0;
+
+  /* open_temp_exec_file () leaves errno alone if it has nothing to try.  */
+  errno = 0;
   tramp_globals.fd = open_temp_exec_file ();
+  if (tramp_globals.fd == -1)
+    return tramp_failure ();
 
   /*
    * Write the trampoline code table into the temporary file, make the file
@@ -414,14 +448,19 @@ ffi_tramp_get_temp_file (void)
    * file can be mapped.
    */
   count = write(tramp_globals.fd, tramp_globals.text, tramp_globals.map_size);
-  if (count >=0 && (size_t)count == tramp_globals.map_size
-      && ffi_tramp_seal_temp_file () && ffi_tramp_fd_remember ()
-      && tramp_table_alloc ())
+  if (count < 0)
+    ret = tramp_failure ();
+  else if ((size_t)count != tramp_globals.map_size
+	   || !ffi_tramp_seal_temp_file () || !ffi_tramp_fd_remember ())
+    ret = 0;
+  else
+    ret = tramp_table_alloc ();
+  if (ret > 0)
     return 1;
 
   close (tramp_globals.fd);
   tramp_globals.fd = -1;
-  return 0;
+  return ret;
 }
 
 #endif /* defined (__linux__) || defined (__CYGWIN__) */
@@ -433,8 +472,15 @@ ffi_tramp_get_temp_file (void)
 static int
 ffi_tramp_init_os (void)
 {
-  if (ffi_tramp_get_libffi ())
-    return 1;
+  int ret;
+
+  /*
+   * Fall back to the temporary file only if the first method cannot work,
+   * not if it merely ran out of resources.
+   */
+  ret = ffi_tramp_get_libffi ();
+  if (ret != 0)
+    return ret;
   return ffi_tramp_get_temp_file ();
 }
 
@@ -483,6 +529,7 @@ static int
 tramp_table_map (struct tramp_table *table)
 {
   char *addr;
+  int ret;
 
   /*
    * Create an anonymous mapping twice the map size. The top half will be used
@@ -491,7 +538,7 @@ tramp_table_map (struct tramp_table *table)
   addr = mmap (NULL, tramp_globals.map_size * 2, PROT_READ | PROT_WRITE,
     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (addr == MAP_FAILED)
-    return 0;
+    return tramp_failure ();
 
   /*
    * Replace the top half of the anonymous mapping with the code table mapping.
@@ -500,8 +547,9 @@ tramp_table_map (struct tramp_table *table)
     MAP_PRIVATE | MAP_FIXED, tramp_globals.fd, tramp_globals.offset);
   if (table->code_table == MAP_FAILED)
     {
+      ret = tramp_failure ();
       (void) munmap (addr, tramp_globals.map_size * 2);
-      return 0;
+      return ret;
     }
 
   /*
@@ -535,11 +583,17 @@ tramp_table_unmap (struct tramp_table *table)
 
 /*
  * Initialize the static trampoline feature.
+ *
+ * Return 1 if static trampolines are in use and 0 if they cannot be used in
+ * this process; either answer is final.  Return -1 if they could not be set
+ * up for want of file descriptors or memory; nothing is decided then, and
+ * the next call tries again.
  */
 static int
 ffi_tramp_init (void)
 {
   long page_size;
+  int ret;
 
   if (tramp_globals.status == TRAMP_GLOBALS_PASSED)
     return 1;
@@ -577,14 +631,12 @@ ffi_tramp_init (void)
       return 0;
     }
 
-  if (ffi_tramp_init_os ())
-    {
-      tramp_globals.status = TRAMP_GLOBALS_PASSED;
-      return 1;
-    }
-
-  tramp_globals.status = TRAMP_GLOBALS_FAILED;
-  return 0;
+  ret = ffi_tramp_init_os ();
+  if (ret > 0)
+    tramp_globals.status = TRAMP_GLOBALS_PASSED;
+  else if (ret == 0)
+    tramp_globals.status = TRAMP_GLOBALS_FAILED;
+  return ret;
 }
 
 /* ---------------------- Trampoline Table functions ---------------------- */
@@ -594,7 +646,9 @@ ffi_tramp_init (void)
 static void tramp_add (struct tramp *tramp);
 
 /*
- * Allocate and initialize a trampoline table.
+ * Allocate and initialize a trampoline table.  Return 1 on success.  On
+ * failure, return -1 if we ran out of memory or mappings, and 0 if the code
+ * table cannot be mapped at all.
  */
 static int
 tramp_table_alloc (void)
@@ -603,7 +657,7 @@ tramp_table_alloc (void)
   struct tramp *tramp_array, *tramp;
   size_t size;
   char *code, *parm;
-  int i;
+  int i, ret;
 
   /*
    * If we already have tables with free trampolines, there is no need to
@@ -617,11 +671,12 @@ tramp_table_alloc (void)
    */
   table = malloc (sizeof (*table));
   if (table == NULL)
-    return 0;
+    return -1;
 
   /*
    * Allocate new trampoline structures.
    */
+  ret = -1;
   tramp_array = malloc (sizeof (*tramp) * tramp_globals.ntramp);
   if (tramp_array == NULL)
     goto free_table;
@@ -629,7 +684,8 @@ tramp_table_alloc (void)
   /*
    * Map a code table and a parameter table into the caller's address space.
    */
-  if (!tramp_table_map (table))
+  ret = tramp_table_map (table);
+  if (ret <= 0)
     {
       /*
        * Failed to map the code and parameter tables.
@@ -670,7 +726,7 @@ free_tramp_array:
   free (tramp_array);
 free_table:
   free (table);
-  return 0;
+  return ret;
 }
 
 /*
@@ -766,6 +822,13 @@ tramp_del (struct tramp *tramp)
 
 /* ------------------------ Trampoline API functions ------------------------ */
 
+/*
+ * Return 1 if closures use static trampolines, 0 if they do not, and -1 if
+ * that could not be decided yet (see ffi_tramp_init ()).  A caller that gets
+ * -1 must fail instead of allocating closure memory.  No closure exists
+ * before 0 or 1 has been returned, so callers that are handed a closure
+ * never see -1.
+ */
 int
 ffi_tramp_is_supported(void)
 {
@@ -787,7 +850,7 @@ ffi_tramp_alloc (int flags)
 
   ffi_tramp_lock();
 
-  if (!ffi_tramp_init () || flags != 0)
+  if (ffi_tramp_init () <= 0 || flags != 0)
     {
       ffi_tramp_unlock();
       return NULL;
@@ -802,14 +865,14 @@ ffi_tramp_alloc (int flags)
   if (tramp_globals.nfree_tables == 0 && !ffi_tramp_fd_is_ours ())
     {
       tramp_globals.fd = -1;
-      if (!ffi_tramp_init_os ())
+      if (ffi_tramp_init_os () <= 0)
 	{
 	  ffi_tramp_unlock();
 	  return NULL;
 	}
     }
 
-  if (!tramp_table_alloc ())
+  if (tramp_table_alloc () <= 0)
     {
       ffi_tramp_unlock();
       return NULL;
