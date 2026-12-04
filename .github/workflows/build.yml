@@ -147,31 +147,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Cygwin 32-bit
-          - host: i686-pc-cygwin
+          # MinGW-w64 32-bit
+          - host: i686-w64-mingw32
             width: 32
-            arch: x86
-            target: i686-pc-cygwin
-            gcc_prefix: /usr/i686-pc-cygwin
             compiler: gcc
-          - host: i686-pc-cygwin
-            width: 32
-            arch: x86
-            target: i686-pc-cygwin
-            gcc_prefix: /usr/i686-pc-cygwin
-            compiler: clang
           # MinGW-w64 64-bit
           - host: x86_64-w64-mingw32
             width: 64
-            arch: x64
-            target: x86_64-w64-mingw32
-            gcc_prefix: /usr/${{ github.workspace }}/mingw64      # unused but keeps the table homogeneous
-            compiler: clang
-          - host: x86_64-w64-mingw32
-            width: 64
-            arch: x64
-            target: x86_64-w64-mingw32
-            gcc_prefix: /usr/${{ github.workspace }}/mingw64      # unused but keeps the table homogeneous
             compiler: gcc
 
     steps:
@@ -181,30 +163,19 @@ jobs:
       # ──────────────────────────────── Cygwin & tool-chains ────────────────────────────────
       - uses: egor-tensin/setup-cygwin@v4
         with:
-          # gcc / g++ are needed so Clang can reuse their start-files & libraries.
-          # mingw64-x86_64-* gives us a *Cygwin-hosted* x86_64-w64-mingw32 cross
-          # toolchain: its driver translates Cygwin POSIX paths (/cygdrive/...),
-          # so the DejaGnu test compiles find the generated ffi.h.  Without it the
-          # 64-bit job picked up a native mingw gcc that can't read those paths,
-          # and every testsuite compile failed with "ffi.h: No such file".
+          # mingw64-{i686,x86_64}-* are *Cygwin-hosted* MinGW-w64 cross
+          # toolchains: their drivers translate Cygwin POSIX paths
+          # (/cygdrive/...), so the DejaGnu test compiles find the generated
+          # ffi.h.  configure picks ${host}-gcc because --host is given, so
+          # each job really builds for its own host: the plain Cygwin gcc is
+          # 64-bit only and must not be used for the 32-bit job.
           packages: >
             wget make dejagnu automake autoconf libtool texinfo unzip dos2unix
-            clang gcc-core gcc-g++
-            cygwin32-gcc-core cygwin32-gcc-g++ cygwin32-runtime cygwin32-libgcc1
+            gcc-core gcc-g++
+            mingw64-i686-gcc-core mingw64-i686-gcc-g++
+            mingw64-i686-runtime mingw64-i686-winpthreads
             mingw64-x86_64-gcc-core mingw64-x86_64-gcc-g++
             mingw64-x86_64-runtime mingw64-x86_64-winpthreads
-
-      # ──────────────────────────────── Common environment ────────────────────────────────
-      - name: Export build env
-        shell: bash
-        run: |
-          echo "GCC_PREFIX=${{ matrix.gcc_prefix }}"      >> $GITHUB_ENV
-          echo "CC=${{ matrix.compiler }} --target=${{ matrix.target }} -B${{ matrix.gcc_prefix }}/bin \
-                -L${{ matrix.gcc_prefix }}/lib -I${{ matrix.gcc_prefix }}/include"          >> $GITHUB_ENV
-          echo "CXX=${{ matrix.compiler }} --target=${{ matrix.target }} -B${{ matrix.gcc_prefix }}/bin \
-                -L${{ matrix.gcc_prefix }}/lib -I${{ matrix.gcc_prefix }}/include"          >> $GITHUB_ENV
-          # make sure the cross-gcc bin dir is found *before* /usr/bin (64-bit)
-          echo "${{ matrix.gcc_prefix }}/bin" >> $GITHUB_PATH
 
       # ──────────────────────────────── Pick version from configure.ac ─────────────────────
       - id: ver
@@ -225,6 +196,8 @@ jobs:
           curl -fsSL --retry 3 "https://github.com/atgreen/red-light-green-light/releases/download/v2.0.4/rlgl-2.0.4-windows-amd64.zip" -o rlgl.zip
           unzip -o rlgl.zip
           chmod +x rlgl.exe
+          # The MinGW runtime DLLs the test programs load.
+          export PATH="/usr/${{ matrix.host }}/sys-root/mingw/bin:$PATH"
           autoreconf -fvi
           ./configure \
             --enable-shared \
@@ -233,8 +206,12 @@ jobs:
             CFLAGS="-DFFI_BUILDING_DLL -DUSE_STATIC_RTL"
 
           make
-          # sanity-check
+          # sanity-check: the DLL must be for this job's architecture
           file */.libs/*ffi-*.dll
+          case "${{ matrix.width }}" in
+            32) file */.libs/*ffi-*.dll | grep -q 'PE32 executable' ;;
+            64) file */.libs/*ffi-*.dll | grep -q 'PE32+ executable' ;;
+          esac
 
           TERM=none DEJAGNU=$(pwd)/.ci/site.exp BOARDSDIR=$(pwd)/.ci GCC_COLORS= make check || true
           ./rlgl.exe e \
