@@ -154,7 +154,13 @@ discover_homogeneous_aggregate (ffi_abi abi,
 	    if (el_elnum > max_elnum)
 	      max_elnum = el_elnum;
 #if _CALL_ELF != 2
-	    if (total_elnum > 1)
+	    /* ELFv1 has no homogeneous aggregates, but the compiler gives
+	       a struct with a single floating-point member the mode of
+	       that member and passes it like the scalar.  That includes a
+	       single IBM long double, which counts as two elements.  */
+	    if (el != t->elements
+		|| (total_elnum > 1
+		    && !(el_elt == FFI_TYPE_LONGDOUBLE && total_elnum == 2)))
 	      return 0;
 #endif
 	    el++;
@@ -206,25 +212,24 @@ discover_homogeneous_aggregate (ffi_abi abi,
 
 /* Whether a struct argument is subject to the FFI_LINUX_STRUCT_ALIGN
    quadword alignment in the parameter save area.  ELT is what
-   discover_homogeneous_aggregate returned for it.  Under ELFv2 a
-   homogeneous aggregate of float, double or IBM long double occupies
-   the doublewords its members would as separate arguments, so it is
-   only doubleword aligned even though the struct's alignment is 16
-   (IBM long double).  IEEE128 aggregates are passed in vector
-   registers and keep the quadword alignment.  */
+   discover_homogeneous_aggregate returned for it.  A struct that is
+   passed as float, double or IBM long double elements (a homogeneous
+   aggregate under ELFv2, a struct with a single such member under
+   ELFv1) occupies the doublewords its members would as separate
+   arguments, so it is only doubleword aligned even though the struct's
+   alignment is 16 (IBM long double).  IEEE128 aggregates are passed in
+   vector registers and keep the quadword alignment.  */
 static int
 struct_align_applies (ffi_abi abi, unsigned int elt)
 {
   if ((abi & FFI_LINUX_STRUCT_ALIGN) == 0)
     return 0;
-#if _CALL_ELF == 2
   if (elt == FFI_TYPE_FLOAT || elt == FFI_TYPE_DOUBLE)
     return 0;
 #if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
   if (elt == FFI_TYPE_LONGDOUBLE
       && (abi & FFI_LINUX_LONG_DOUBLE_IEEE128) == 0)
     return 0;
-#endif
 #endif
   return 1;
 }
@@ -788,6 +793,9 @@ ffi_prep_args64 (extended_cif *ecif, unsigned long *const stack)
             }
 	  if ((ecif->cif->abi & FFI_LINUX_LONG_DOUBLE_128) != 0)
 	    {
+# if _CALL_ELF != 2
+	    do_ibm_longdouble:
+# endif
 	      double_tmp = (*p_argv.d)[0];
 	      if (fparg_count < NUM_FPR_ARG_REGISTERS64 && i < nfixedargs)
 		{
@@ -1100,6 +1108,10 @@ ffi_prep_args64 (extended_cif *ecif, unsigned long *const stack)
 #else
 	      if (elt == FFI_TYPE_FLOAT)
 		goto do_float;
+# if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
+	      else if (elt == FFI_TYPE_LONGDOUBLE && elnum == 2)
+		goto do_ibm_longdouble;
+# endif
 	      else
 		goto do_double;
 #endif
@@ -1423,6 +1435,10 @@ ffi_closure_helper_LINUX64 (ffi_cif *cif,
 #else
 	      if (elt == FFI_TYPE_FLOAT)
 		goto do_float;
+# if FFI_TYPE_LONGDOUBLE != FFI_TYPE_DOUBLE
+	      else if (elt == FFI_TYPE_LONGDOUBLE && elnum == 2)
+		goto do_ibm_longdouble;
+# endif
 	      else
 		goto do_double;
 #endif
@@ -1456,6 +1472,9 @@ ffi_closure_helper_LINUX64 (ffi_cif *cif,
             }
           else if ((cif->abi & FFI_LINUX_LONG_DOUBLE_128) != 0)
 	    {
+# if _CALL_ELF != 2
+	    do_ibm_longdouble:
+# endif
 	      if (pfr + 1 < end_pfr && i + 1 < nfixedargs)
 		{
 		  avalue[i] = pfr;
