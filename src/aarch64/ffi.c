@@ -758,7 +758,12 @@ extern void ffi_call_SYSV (struct call_context *context, void *frame,
 /* Call a function with the provided arguments and capture the return
    value.
    n.b. ffi_call_SYSV will steal the alloca'd `stack` variable here for use
-   _as its own stack_ - so we need to compile this function without ASAN */
+   _as its own stack_ - so we need to compile this function without ASAN.
+   For the same reason MSVC's /RTCs stack checks must be off: the callee
+   can overwrite the alloca tracking data MSVC keeps below `context'.  */
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma runtime_checks("s", off)
+#endif
 FFI_ASAN_NO_SANITIZE
 static void
 ffi_call_int (ffi_cif *cif, void (*fn)(void), void *orig_rvalue,
@@ -955,6 +960,10 @@ ffi_call_int (ffi_cif *cif, void (*fn)(void), void *orig_rvalue,
   if (flags & AARCH64_RET_NEED_COPY)
     memcpy (orig_rvalue, rvalue, rtype_size);
 }
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma runtime_checks("s", restore)
+#endif
 
 void
 ffi_call (ffi_cif *cif, void (*fn) (void), void *rvalue, void **avalue)
