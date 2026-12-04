@@ -68,6 +68,14 @@ n32_fp_type (const ffi_type *t)
   return t->type;
 }
 
+/* Whether CIF returns a _Complex long double, which goes in memory.  */
+static int
+n32_complex_ld_return (const ffi_cif *cif)
+{
+  return (cif->rtype->type == FFI_TYPE_COMPLEX
+	  && n32_fp_type (cif->rtype->elements[0]) == FFI_TYPE_LONGDOUBLE);
+}
+
 #define FIX_ARGP \
 FFI_ASSERT(argp <= &stack[bytes]); \
 if (argp == &stack[bytes]) \
@@ -115,24 +123,10 @@ static void ffi_prep_args(char *stack,
   /* If more than 8 double words are used, the remainder go
      on the stack. We reorder stuff on the stack here to 
      support this easily. */
-  /* if ret is _Complex long double, args reg shift2, and a0 should holds pointer to rvalue */
-  if (ecif->cif->rtype->type == FFI_TYPE_COMPLEX
-      && n32_fp_type (ecif->cif->rtype->elements[0]) == FFI_TYPE_LONGDOUBLE)
-    {
-      if (bytes + 16 > 8 * sizeof(ffi_arg))
-        argp = &stack[bytes - (8 * sizeof(ffi_arg))];
-      else
-        argp = stack;
-      * (unsigned long *) argp = (unsigned long) ecif->rvalue;
-      argp += 16;
-    }
+  if (bytes > 8 * sizeof(ffi_arg))
+    argp = &stack[bytes - (8 * sizeof(ffi_arg))];
   else
-    {
-      if (bytes > 8 * sizeof(ffi_arg))
-        argp = &stack[bytes - (8 * sizeof(ffi_arg))];
-      else
-        argp = stack;
-    }
+    argp = stack;
 #else
   argp = stack;
 #endif
@@ -140,7 +134,9 @@ static void ffi_prep_args(char *stack,
   argp_f = argp;
 
 #ifdef FFI_MIPS_N32
-  if ( ecif->cif->rstruct_flag != 0 )
+  /* A _Complex long double result is returned in memory, through a hidden
+     first argument, like a large struct.  */
+  if (ecif->cif->rstruct_flag != 0 || n32_complex_ld_return (ecif->cif))
 #else
   if ( ecif->cif->rtype->type == FFI_TYPE_STRUCT )
 #endif  
@@ -403,15 +399,24 @@ calc_n32_return_struct_flags(int soft_float, ffi_type *arg)
     }
   else
     {
-      if (e->type != FFI_TYPE_DOUBLE && e->type != FFI_TYPE_FLOAT)
+      int type = n32_fp_type (e);
+
+      /* GCC returns a struct of one 128-bit long double in $f0 and $f1
+	 (in v0 and v1 with soft float, like any 16-byte struct), not in
+	 $f0 and $f2 as it does a plain long double.  */
+      if (type == FFI_TYPE_LONGDOUBLE && !arg->elements[1] && !soft_float)
+	return FFI_TYPE_LONGDOUBLE;
+
+      if (type != FFI_TYPE_DOUBLE && type != FFI_TYPE_FLOAT)
 	return small;
 
-      flags = e->type;
+      flags = type;
 
       if (arg->elements[1])
 	{
 	  e = arg->elements[1];
-	  if (e->type != FFI_TYPE_DOUBLE && e->type != FFI_TYPE_FLOAT)
+	  type = n32_fp_type (e);
+	  if (type != FFI_TYPE_DOUBLE && type != FFI_TYPE_FLOAT)
 	    return small;
 
 	  if (arg->elements[2])
@@ -421,7 +426,7 @@ calc_n32_return_struct_flags(int soft_float, ffi_type *arg)
 	      return small;
 	    }
 
-	  flags += e->type << FFI_FLAG_BITS;
+	  flags += type << FFI_FLAG_BITS;
 	}
     }
 
@@ -578,6 +583,24 @@ static ffi_status ffi_prep_cif_machdep_int(ffi_cif *cif, unsigned nfixedargs)
       }
     else
       cif->rstruct_flag = 0;
+
+    if (n32_complex_ld_return (cif))
+      {
+	/* The result goes in memory, through a hidden first argument, but
+	   ffi_prep_cif did not leave a slot for it.  Lay the arguments out
+	   again after one.  */
+	unsigned i, bytes = FFI_SIZEOF_ARG;
+
+	for (i = 0; i < cif->nargs; i++)
+	  {
+	    bytes = FFI_ALIGN (bytes, cif->arg_types[i]->alignment);
+	    bytes += FFI_ALIGN (cif->arg_types[i]->size, FFI_SIZEOF_ARG);
+	  }
+	cif->bytes = bytes;
+
+	arg_reg = 1;
+	count = (cif->nargs < 7) ? cif->nargs : 7;
+      }
 
     while (count-- > 0 && arg_reg < 8)
       {
@@ -1231,9 +1254,10 @@ ffi_closure_mips_inner_N32 (ffi_cif *cif,
 #endif
       argn = 1;
     }
-  if (cif->rtype->type == FFI_TYPE_COMPLEX
-      && n32_fp_type (cif->rtype->elements[0]) == FFI_TYPE_LONGDOUBLE)
-    argn = 2;
+  /* The address for a _Complex long double result is in the first slot,
+     but ffi_closure_N32 copies the result there itself.  */
+  if (n32_complex_ld_return (cif))
+    argn = 1;
 
   i = 0;
   avn = cif->nargs;
@@ -1306,6 +1330,9 @@ ffi_closure_mips_inner_N32 (ffi_cif *cif,
 #else
 	      tmp[1] = tmp[2];
 #endif
+	      /* The two parts took two argument slots, not the one that
+		 the size of the value accounts for below.  */
+	      argn++;
 	    }
           avaluep[i] = (char *) argp;
         }

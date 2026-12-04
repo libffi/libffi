@@ -119,17 +119,8 @@ sixteen:
 loadregs:	
 
 	REG_L	t6, 3*FFI_SIZEOF_ARG($fp)  # load the flags word into t6.
-
-	# when retval is _Complex long double, $f12/$a0, $f13/$a1 will be skipped
-	# no idea why, but gcc does it.
-	SRL	t4, t6, 8*FFI_FLAG_BITS
 	move	t8, t6
-	bne	t4, FFI_TYPE_COMPLEX_LDLD, loadregs1
 
-	SLL	t8, t6, 2*FFI_FLAG_BITS
-
-
-loadregs1:
 #ifdef __mips_soft_float
 	REG_L	a0, 0*FFI_SIZEOF_ARG(t9)
 	REG_L	a1, 1*FFI_SIZEOF_ARG(t9)
@@ -338,8 +329,16 @@ retcomplex_d_d:
 	b	epilogue
 
 retcomplex_ld_ld:
-	bne	t6, FFI_TYPE_COMPLEX_LDLD, retstruct_f_f
+	bne	t6, FFI_TYPE_COMPLEX_LDLD, retstruct_ld
 	jal	t9
+	b	epilogue
+
+retstruct_ld:
+	bne	t6, FFI_TYPE_STRUCT_LD, retstruct_f_f
+	jal	t9
+	REG_L	t4, 4*FFI_SIZEOF_ARG($fp)
+	s.d	$f0, 0(t4)
+	s.d	$f1, 8(t4)
 	b	epilogue
 	
 retstruct_f_f:
@@ -703,15 +702,21 @@ cls_retstruct_d_d:
 	b	cls_epilogue
 
 cls_retcomplex_d_d:
-	bne	v0, FFI_TYPE_COMPLEX_DD, cls_retcomplex_f_f
+	bne	v0, FFI_TYPE_COMPLEX_DD, cls_retstruct_ld
 	l.d	$f0, V0_OFF2($sp)
 	l.d	$f2, V1_OFF2($sp)
+	b	cls_epilogue
+
+cls_retstruct_ld:
+	bne	v0, FFI_TYPE_STRUCT_LD, cls_retstruct_f_f
+	l.d	$f0, V0_OFF2($sp)
+	l.d	$f1, V1_OFF2($sp)
 	b	cls_epilogue
 	
 cls_retstruct_f_f:
 	bne	v0, FFI_TYPE_STRUCT_FF, cls_retcomplex_f_f
 	l.s	$f0, V0_OFF2($sp)
-	l.s	$f2, V1_OFF2($sp)
+	l.s	$f2, (V0_OFF2+4)($sp)
 	b	cls_epilogue
 	
 cls_retcomplex_f_f:
