@@ -3,9 +3,7 @@
    Limitations:	none.
    PR:		none.  */
 
-/* { dg-do run { xfail mips64*-*-* } } */
-/* XFAIL: mips N64 mishandles long-double struct returns (libffi issue
-   #1071).  */
+/* { dg-do run } */
 /* { dg-options -mlong-double-128 { target ppc64_longdouble128 } } */
 
 #include "ffitest.h"

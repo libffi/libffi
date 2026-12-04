@@ -3,9 +3,7 @@
    Limitations:	none.
    PR:		none.  */
 
-/* { dg-do run { xfail mips64*-*-* } } */
-/* XFAIL: mips N64 ABI bug in complex-float/longdouble args and fp-struct
-   returns; see libffi issue #1071.  */
+/* { dg-do run } */
 
 #include "complex_defs_float.inc"
 #include "complex_regs.inc"
