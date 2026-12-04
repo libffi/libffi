@@ -608,6 +608,10 @@ ffi_prep_cif_machdep (ffi_cif *cif)
 
 	  if (classes[0] == X86_64_X87_CLASS)
 	    flags = UNIX64_RET_X87;
+	  else if (n == 2 && classes[1] == X86_64_SSEUP_CLASS)
+	    /* A struct wrapping one binary128 long double: SSE + SSEUP is
+	       a single %xmm0, not the low halves of %xmm0 and %xmm1.  */
+	    flags = UNIX64_RET_XMM128;
 	  else if (rtype_size == 4 && sse0)
 	    flags = UNIX64_RET_XMM32;
 	  else if (rtype_size == 8)
