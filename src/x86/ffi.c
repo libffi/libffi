@@ -826,6 +826,9 @@ ffi_prep_raw_closure_loc (ffi_raw_closure *closure,
       dest = ffi_closure_raw_THISCALL;
       break;
     case FFI_SYSV:
+    case FFI_MS_CDECL:
+      /* MS_CDECL differs from SYSV only in how structs are returned, and
+	 raw closures with an in-memory result were refused above.  */
       dest = ffi_closure_raw_SYSV;
       break;
     default:
