@@ -103,6 +103,7 @@ tested:
 | TILE-Gx/TILEPro | Linux            | GCC                     |
 | VAX             | OpenBSD/vax      | GCC                     |
 | WASM32          | Emscripten       | EMCC                    |
+| WASM32          | WASI             | Clang (WASI SDK)        |
 | WASM64          | Emscripten       | EMCC                    |
 | X86             | FreeBSD          | GCC                     |
 | X86             | GNU HURD         | GCC                     |
@@ -186,6 +187,18 @@ Point ``AS`` and ``LD`` environment variables at those tool prior to
 configuration.
 
 For iOS builds, the ``libffi.xcodeproj`` Xcode project is available.
+
+For WebAssembly without JavaScript (WASI), configure with
+``--host=wasm32-wasip1`` and the WASI SDK's tools:
+
+    path/to/configure --host=wasm32-wasip1 CC=$WASI_SDK_PATH/bin/clang AR=$WASI_SDK_PATH/bin/llvm-ar RANLIB=$WASI_SDK_PATH/bin/llvm-ranlib NM=$WASI_SDK_PATH/bin/llvm-nm --disable-shared
+
+WebAssembly cannot make a call whose signature is only known at run
+time, so on this target libffi imports four functions that the program
+which instantiates the module must provide.  ``src/wasm/ffi_wasi.c``
+specifies them, and ``testsuite/wasi/ffi-host.mjs`` implements them for
+JavaScript engines.  ``testsuite/wasi/node-tests.sh`` runs the
+testsuite under Node.
 
 Configure has many other options. Use ``configure --help`` to see them all.
 
