@@ -86,6 +86,9 @@ AM_MAINTAINER_MODE
 AC_CHECK_HEADERS(sys/memfd.h)
 AC_CHECK_FUNCS([memfd_create mkostemp])
 
+dnl Before glibc 2.34, pthread_atfork() is only available with -lpthread.
+AC_SEARCH_LIBS([pthread_atfork], [pthread])
+
 dnl The -no-testsuite modules omit the test subdir.
 AM_CONDITIONAL(TESTSUBDIR, test -d $srcdir/testsuite)
 
