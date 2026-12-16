@@ -11,6 +11,9 @@
 #include <unistd.h>
 #ifdef __rtems__
 void rtems_cache_flush_multiple_data_lines( const void *, size_t );
+#elif defined(__NetBSD__)
+#include <sys/types.h>
+#include <m68k/sync_icache.h>
 #else
 #include <sys/syscall.h>
 #ifdef __MINT__
@@ -425,6 +428,8 @@ ffi_prep_closure_loc (ffi_closure* closure,
 
 #ifdef __rtems__
   rtems_cache_flush_multiple_data_lines( codeloc, FFI_TRAMPOLINE_SIZE );
+#elif defined(__NetBSD__)
+  m68k_sync_icache(codeloc, FFI_TRAMPOLINE_SIZE);
 #elif defined(__MINT__)
   Ssystem(S_FLUSHCACHE, codeloc, FFI_TRAMPOLINE_SIZE);
 #else

@@ -269,6 +269,14 @@ esac
 AM_CONDITIONAL(FFI_EXEC_TRAMPOLINE_TABLE, test x$FFI_EXEC_TRAMPOLINE_TABLE = x1)
 AC_SUBST(FFI_EXEC_TRAMPOLINE_TABLE)
 
+# NetBSD/m68k flushes the instruction cache with m68k_sync_icache(),
+# which lives in libm68k, not in libc.
+case "$target" in
+     m68k*-*-netbsd*)
+       AC_SEARCH_LIBS([m68k_sync_icache], [m68k])
+     ;;
+esac
+
 if test x$TARGET = xX86_64; then
     AC_CACHE_CHECK([toolchain supports unwind section type],
 	libffi_cv_as_x86_64_unwind_section_type, [
