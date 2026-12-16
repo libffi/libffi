@@ -105,7 +105,7 @@ ffi_closure_alloc (size_t size, void **code)
   /* Remember allocation size and location of the secondary mapping for ffi_closure_free. */
   memcpy(dataseg, &rounded_size, sizeof(rounded_size));
   memcpy(ADD_TO_POINTER(dataseg, sizeof(size_t)), &codeseg, sizeof(void *));
-  *code = ADD_TO_POINTER(codeseg, overhead);
+  *code = FFI_FN (ADD_TO_POINTER(codeseg, overhead));
   return ADD_TO_POINTER(dataseg, overhead);
 }
 
