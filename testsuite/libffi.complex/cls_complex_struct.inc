@@ -57,7 +57,7 @@ int main(int argc __UNUSED__, char** argv __UNUSED__)
 
   gc.x = 0.0 + 0.0 * I;
   gc.y = 0.0 + 0.0 * I;
-  ((void*(*)(Cs))(code))(arg);
+  ((void(*)(Cs))(code))(arg);
   /* { dg-output "1.0,11.0i 2.0,22.0i\n" } */
   CHECK (gc.x == arg.x && gc.y == arg.y);
 

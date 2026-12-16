@@ -265,6 +265,11 @@ case "${host}" in
 	SOURCES="ffi.c elfbsd.S"
 	;;
 
+  wasm32-*-wasi*)
+	TARGET=wasm32; TARGETDIR=wasm
+	SOURCES="ffi_wasi.c"
+	;;
+
   wasm32-*-*)
 	TARGET=wasm32; TARGETDIR=wasm
 	SOURCES="ffi.c"

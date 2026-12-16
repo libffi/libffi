@@ -81,7 +81,7 @@ int main (void)
   CHECK(ffi_prep_closure_loc(pcl, &cif, closure_loc_test_fn0,
 			 (void *) 3 /* userdata */, codeloc) == FFI_OK);
 
-#if !defined(FFI_EXEC_STATIC_TRAMP) && !defined(__EMSCRIPTEN__) \
+#if !defined(FFI_EXEC_STATIC_TRAMP) && !defined(__wasm__) \
     && !(defined(FFI_EXEC_TRAMPOLINE_TABLE) && FFI_EXEC_TRAMPOLINE_TABLE)
   /* With static trampolines or a trampoline table (Apple aarch64), the
      codeloc does not point to the closure */
