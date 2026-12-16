@@ -89,13 +89,19 @@ CALLFUNC(ffi_call_SYSV):
 	| Pass pointer to struct value, if any
 #ifdef __MINT__
 	move.l	%d0,%a1
-#else
+#elif !defined(__NetBSD__)
 	move.l	%a0,%a1
 #endif
 
 	| Call the function
+#ifdef __NetBSD__
+	| NetBSD passes the pointer to struct value in %a0
+	move.l	24(%fp),%a1
+	jsr	(%a1)
+#else
 	move.l	24(%fp),%a0
 	jsr	(%a0)
+#endif
 
 	| Remove the space we pushed for the args
 	add.l	12(%fp),%sp
@@ -221,7 +227,11 @@ CALLFUNC(ffi_closure_SYSV):
 	move.l	%sp,-12(%fp)
 	pea	8(%fp)
 	pea	-12(%fp)
+#ifdef __NetBSD__
+	move.l	%a1,-(%sp)
+#else
 	move.l	%a0,-(%sp)
+#endif
 #if !defined __PIC__
 	jsr	CALLFUNC(ffi_closure_SYSV_inner)
 #elif defined(__uClinux__) && defined(__ID_SHARED_LIBRARY__)
@@ -331,8 +341,14 @@ CALLFUNC(ffi_closure_struct_SYSV):
 	CFI_DEF_CFA(14,8)
 	move.l	%sp,-12(%fp)
 	pea	8(%fp)
+#ifdef __NetBSD__
+	| the trampoline put the closure in %a1, the caller its buffer in %a0
+	move.l	%a0,-(%sp)
+	move.l	%a1,-(%sp)
+#else
 	move.l	%a1,-(%sp)
 	move.l	%a0,-(%sp)
+#endif
 #if !defined __PIC__
 	jsr	CALLFUNC(ffi_closure_SYSV_inner)
 #elif defined(__uClinux__) && defined(__ID_SHARED_LIBRARY__)

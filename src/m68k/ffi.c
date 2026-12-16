@@ -11,6 +11,9 @@
 #include <unistd.h>
 #ifdef __rtems__
 void rtems_cache_flush_multiple_data_lines( const void *, size_t );
+#elif defined(__NetBSD__)
+#include <sys/types.h>
+#include <m68k/sync_icache.h>
 #else
 #include <sys/syscall.h>
 #ifdef __MINT__
@@ -165,6 +168,14 @@ ffi_prep_cif_machdep (ffi_cif *cif)
       break;
 
     case FFI_TYPE_STRUCT:
+#ifdef __NetBSD__
+      /* NetBSD's GCC returns every struct and union in memory, at the
+	 address passed in %a0, whatever its size or members
+	 (DEFAULT_PCC_STRUCT_RETURN and M68K_STRUCT_VALUE_REGNUM in
+	 gcc/config/m68k/netbsd-elf.h).  */
+      cif->flags = 0;
+      break;
+#endif
 #if !defined(__MINT__) && (defined(__MC68881__) || defined(__HAVE_68881__))
       {
 	/* With an FPU, GCC returns a struct that consists of a single
@@ -293,7 +304,7 @@ ffi_call (ffi_cif *cif, void (*fn) (), void *rvalue, void **avalue)
 
   if (rvalue == NULL
       && cif->rtype->type == FFI_TYPE_STRUCT
-      && cif->rtype->size > 8)
+      && (cif->rtype->size > 8 || !cif->flags))
     ecif.rvalue = alloca (cif->rtype->size);
 #ifdef __MINT__
   /* A struct of 1, 3 or 7 bytes is returned in %d0 or %d0/%d1 like
@@ -409,7 +420,13 @@ ffi_prep_closure_loc (ffi_closure* closure,
   if (cif->abi != FFI_SYSV)
     return FFI_BAD_ABI;
 
+#ifdef __NetBSD__
+  /* move.l #codeloc,%a1: %a0 holds the address for a struct result,
+     and %a1 is the static chain register.  */
+  *(unsigned short *)closure->tramp = 0x227c;
+#else
   *(unsigned short *)closure->tramp = 0x207c;
+#endif
   *(void **)(closure->tramp + 2) = codeloc;
   *(unsigned short *)(closure->tramp + 6) = 0x4ef9;
 
@@ -425,6 +442,8 @@ ffi_prep_closure_loc (ffi_closure* closure,
 
 #ifdef __rtems__
   rtems_cache_flush_multiple_data_lines( codeloc, FFI_TRAMPOLINE_SIZE );
+#elif defined(__NetBSD__)
+  m68k_sync_icache(codeloc, FFI_TRAMPOLINE_SIZE);
 #elif defined(__MINT__)
   Ssystem(S_FLUSHCACHE, codeloc, FFI_TRAMPOLINE_SIZE);
 #else
