@@ -122,6 +122,20 @@ ffi_closure_free (void *ptr)
   munmap(codeseg, rounded_size);
 }
 
+/* The code mapping is a MAP_REMAPDUP of the data mapping, so the same
+   pages are seen at two addresses.  aarch64 flushes the instruction
+   cache through the code address, which ffi_closure_alloc stored in
+   the header in front of the closure.  */
+void *
+ffi_data_to_code_pointer (void *data)
+{
+  void *codeseg, *dataseg;
+
+  dataseg = ADD_TO_POINTER(data, -overhead);
+  memcpy(&codeseg, ADD_TO_POINTER(dataseg, sizeof(size_t)), sizeof(void *));
+  return ADD_TO_POINTER(codeseg, overhead);
+}
+
 int
 ffi_tramp_is_present (__attribute__((unused)) void *ptr)
 {
