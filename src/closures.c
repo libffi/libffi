@@ -433,8 +433,14 @@ ffi_closure_free (void *ptr)
    lose track of the corresponding code address.  */
 #define DEFAULT_MMAP_THRESHOLD MAX_SIZE_T
 
-/* Don't allocate more than a page unless needed.  */
-#define DEFAULT_GRANULARITY ((size_t)malloc_getpagesize)
+/* Grow the closure heap by dlmalloc's usual 64 KiB, not by a page.  With
+   no MORECORE every growth is a separate mmap, hence a new segment unless
+   it lands next to an existing one, and finding the segment that holds a
+   closure walks the list of segments: see closure_exec_offset, which
+   preparing a closure also goes through.  At a page per growth, a process
+   holding many closures ends up with thousands of segments, and a closure
+   that reuses memory from an old one pays for a walk through them.  */
+#define DEFAULT_GRANULARITY ((size_t)64U * 1024U)
 
 #include <sys/types.h>
 #include <sys/stat.h>
