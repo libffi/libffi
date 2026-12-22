@@ -1351,14 +1351,19 @@ ffi_closure_alloc (size_t size, void **code)
 
   if (ptr)
     {
-      closure_exec_offset (ptr, &exec_offset);
-      /* FFI_FN does not parenthesize its argument, so the sum has to be
-	 parenthesized here: otherwise the cast applies to PTR alone and
-	 the addition is done on a function pointer, which is a GNU
-	 extension that other compilers reject.  */
-      *code = FFI_FN (((char *) ptr + exec_offset));
       if (!ffi_tramp_is_supported ())
-        return ptr;
+	{
+	  /* Only the dual mapping needs the executable view of PTR.  With
+	     static trampolines the code address is the trampoline's, so
+	     do not walk the segments to compute one.  */
+	  closure_exec_offset (ptr, &exec_offset);
+	  /* FFI_FN does not parenthesize its argument, so the sum has to be
+	     parenthesized here: otherwise the cast applies to PTR alone and
+	     the addition is done on a function pointer, which is a GNU
+	     extension that other compilers reject.  */
+	  *code = FFI_FN (((char *) ptr + exec_offset));
+	  return ptr;
+	}
 
       ftramp = ffi_tramp_alloc (0);
       if (ftramp == NULL)
