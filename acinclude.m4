@@ -256,7 +256,7 @@ AC_DEFUN([LIBFFI_ENABLE_SYMVERS], [
 
 LIBFFI_ENABLE(symvers,yes,[=STYLE],
   [enables symbol versioning of the shared library],
-  [permit yes|no|gnu*|sun])
+  [permit yes|no|gnu*|sun|win])
 
 # If we never went through the LIBFFI_CHECK_LINKER_FEATURES macro, then we
 # don't know enough about $LD to do tricks...
@@ -269,7 +269,16 @@ if test x$enable_symvers = xyes ; then
     enable_symvers=no
   else
     if test $with_gnu_ld = yes ; then
-      enable_symvers=gnu
+      case ${target_os} in
+        mingw*)
+          if test $libat_ld_is_lld = yes ; then
+            enable_symvers=win
+          else
+            enable_symvers=gnu
+          fi ;;
+        *)
+          enable_symvers=gnu ;;
+      esac
     else
       case ${target_os} in
         # Sun symbol versioning exists since Solaris 2.5.
@@ -292,6 +301,22 @@ if test x$enable_symvers = xsun ; then
       # Unlikely to work.
       AC_MSG_WARN([=== You have requested Sun symbol versioning, but])
       AC_MSG_WARN([=== you are not targetting Solaris 2.])
+      AC_MSG_WARN([=== Symbol versioning will be disabled.])
+      enable_symvers=no
+      ;;
+  esac
+fi
+
+# Check if 'win' was requested on non-MinGW platforms.
+if test x$enable_symvers = xwin ; then
+  case ${target_os} in
+    mingw*)
+      # All fine.
+      ;;
+    *)
+      # Unlikely to work.
+      AC_MSG_WARN([=== You have requested Windows .def symbol exports, but])
+      AC_MSG_WARN([=== you are not targetting MinGW.])
       AC_MSG_WARN([=== Symbol versioning will be disabled.])
       enable_symvers=no
       ;;
@@ -333,7 +358,9 @@ libat_min_gnu_ld_version=21400
 # Check to see if unspecified "yes" value can win, given results above.
 # Change "yes" into either "no" or a style name.
 if test $enable_symvers != no && test $libat_shared_libgcc = yes; then
-  if test $with_gnu_ld = yes; then
+  if test $enable_symvers = win; then
+    : Windows .def file export list.
+  elif test $with_gnu_ld = yes; then
     if test $libat_ld_is_gold = yes ; then
       enable_symvers=gnu
     elif test $libat_ld_is_lld = yes ; then
@@ -379,5 +406,6 @@ fi
 AM_CONDITIONAL(LIBFFI_BUILD_VERSIONED_SHLIB, test $enable_symvers != no)
 AM_CONDITIONAL(LIBFFI_BUILD_VERSIONED_SHLIB_GNU, test $enable_symvers = gnu)
 AM_CONDITIONAL(LIBFFI_BUILD_VERSIONED_SHLIB_SUN, test $enable_symvers = sun)
+AM_CONDITIONAL(LIBFFI_BUILD_VERSIONED_SHLIB_WIN, test $enable_symvers = win)
 AC_MSG_NOTICE(versioning on shared library symbols is $enable_symvers)
 ])
