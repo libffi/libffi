@@ -11,8 +11,8 @@
 
 /* A 4- or 8-byte struct that contains a 3- or 6-byte member is returned
    in memory on the i386 targets that otherwise return a struct of that
-   size in registers (Darwin, the BSDs); a struct whose only member is a
-   double is returned like the double.  */
+   size in registers (Darwin, the BSDs, MinGW); a struct whose only member
+   is a double is returned like the double.  */
 
 typedef struct
 {
@@ -40,6 +40,34 @@ typedef struct
 {
   double d;
 } double_struct;
+
+#if defined(__i386__) && !defined(_MSC_VER)
+/* The extra alignment makes this struct larger than its only member, and
+   it is returned in memory.  */
+typedef struct
+{
+  double d;
+} __attribute__ ((aligned (16))) aligned_struct;
+
+static aligned_struct ABI_ATTR
+f_aligned (unsigned a, unsigned b)
+{
+  aligned_struct d;
+
+  d.d = (double) a + b;
+  return d;
+}
+
+#if FFI_CLOSURES
+static void
+cls_aligned (ffi_cif *cif __UNUSED__, void *resp, void **args,
+	     void *userdata __UNUSED__)
+{
+  ((double_struct *) resp)->d = f_aligned (*(unsigned *) args[0],
+					   *(unsigned *) args[1]).d;
+}
+#endif
+#endif
 
 static pixel_struct ABI_ATTR
 f_pixel (unsigned rgb, unsigned alpha)
@@ -230,6 +258,31 @@ main (void)
   printf ("closure double: %g\n", dbl.d);
   CHECK_DOUBLE_EQ (dbl.d, (double) a + b);
   ffi_closure_free (pcl);
+#endif
+
+#if defined(__i386__) && !defined(_MSC_VER)
+  {
+    aligned_struct al;
+
+    double_type.size = sizeof (aligned_struct);
+    double_type.alignment = 16;
+    CHECK (ffi_prep_cif (&cif, ABI_NUM, 2, &double_type, types) == FFI_OK);
+    al.d = 0;
+    ffi_call (&cif, FFI_FN (f_aligned), &al, values);
+    printf ("aligned: %g\n", al.d);
+    CHECK_DOUBLE_EQ (al.d, (double) a + b);
+
+#if FFI_CLOSURES
+    pcl = ffi_closure_alloc (sizeof (ffi_closure), &code);
+    CHECK (pcl != NULL);
+    CHECK (ffi_prep_closure_loc (pcl, &cif, cls_aligned, NULL, code)
+	   == FFI_OK);
+    al = ((aligned_struct (ABI_ATTR *) (unsigned, unsigned)) code) (a, b);
+    printf ("closure aligned: %g\n", al.d);
+    CHECK_DOUBLE_EQ (al.d, (double) a + b);
+    ffi_closure_free (pcl);
+#endif
+  }
 #endif
 
   exit (0);

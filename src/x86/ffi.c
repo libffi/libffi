@@ -59,11 +59,17 @@
 #define STACK_ALIGN(bytes) FFI_ALIGN (bytes, 16)
 #endif
 
-#if defined(X86_DARWIN) || defined(X86_FREEBSD)
-/* Darwin and the BSDs return a struct of 1, 2, 4 or 8 bytes in registers
-   only if every member, recursively, is itself 1, 2, 4 or 8 bytes.  A
-   3-, 5-, 6- or 7-byte member (a nested struct, or an array described as
-   one) sends the whole struct to memory, as it does in GCC and Clang.  */
+#if defined(X86_DARWIN) || defined(X86_FREEBSD) \
+    || (defined(X86_WIN32) && !defined(_MSC_VER))
+# define STRUCT_RETURN_BY_MEMBERS
+#endif
+
+#ifdef STRUCT_RETURN_BY_MEMBERS
+/* Darwin, the BSDs, and GCC and Clang for MinGW and Cygwin return a
+   struct of 1, 2, 4 or 8 bytes in registers only if every member,
+   recursively, is itself 1, 2, 4 or 8 bytes.  A 3-, 5-, 6- or 7-byte
+   member (a nested struct, or an array described as one) sends the whole
+   struct to memory.  */
 static int
 struct_fits_regs (ffi_type *ty)
 {
@@ -71,7 +77,7 @@ struct_fits_regs (ffi_type *ty)
 
   if (ty->size != 1 && ty->size != 2 && ty->size != 4 && ty->size != 8)
     return 0;
-  if (ty->type == FFI_TYPE_STRUCT)
+  if (ty->type == FFI_TYPE_STRUCT && ty->elements != NULL)
     for (ptr = ty->elements; *ptr != NULL; ptr++)
       if (!struct_fits_regs (*ptr))
 	return 0;
@@ -140,18 +146,25 @@ ffi_prep_cif_machdep(ffi_cif *cif)
       {
 #if defined(X86_WIN32) || defined(X86_DARWIN) || defined(X86_FREEBSD)
         size_t size = cif->rtype->size;
-# if defined(X86_DARWIN) || defined(X86_FREEBSD)
+# ifdef STRUCT_RETURN_BY_MEMBERS
         ffi_type *t = cif->rtype;
 
         /* A struct whose only member, recursively, is a float or a
-           double is returned like that member, in %st(0).  */
-        while (t->type == FFI_TYPE_STRUCT
-               && t->elements[0] != NULL && t->elements[1] == NULL)
+           double is returned like that member, in %st(0), unless extra
+           alignment makes the struct larger than the member.  */
+        while (t->type == FFI_TYPE_STRUCT && t->elements != NULL
+               && t->elements[0] != NULL && t->elements[1] == NULL
+               && t->elements[0]->size == size)
           t = t->elements[0];
         if (t->type == FFI_TYPE_FLOAT)
           flags = X86_RET_FLOAT;
         else if (t->type == FFI_TYPE_DOUBLE)
           flags = X86_RET_DOUBLE;
+#  if defined(X86_WIN32) && !defined(__clang__)
+        /* GCC does the same for a long double; Clang uses memory.  */
+        else if (t->type == FFI_TYPE_LONGDOUBLE)
+          flags = X86_RET_LDOUBLE;
+#  endif
         else if (!struct_fits_regs (cif->rtype))
           goto do_struct;
         else
