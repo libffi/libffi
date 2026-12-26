@@ -7,23 +7,26 @@
 	    the child's inherited and new closures work.
    PR: none  */
 
-/* { dg-do run { target *-*-linux* } } */
+/* { dg-do run { target *-*-linux* *-*-openbsd* } } */
 /* { dg-options "-Wl,--export-dynamic" { target *-*-linux* } } */
 
 #define _GNU_SOURCE 1
 #include "ffitest.h"
 
-/* The mmap wrapper below must have the same off_t as the mmap it calls
-   through dlsym; see generic_dualmap_growth.c.  */
-#if defined(__GLIBC__) && defined(__LP64__)
+#if (defined(__GLIBC__) && defined(__LP64__)) \
+    || defined(__OpenBSD__)
 
-#include <dlfcn.h>
-#include <errno.h>
 #include <stdint.h>
-#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(__GLIBC__) && defined(__LP64__)
+#include <dlfcn.h>
+#include <errno.h>
+#include <sys/mman.h>
+
+/* The mmap wrapper below must have the same off_t as the mmap it calls
+   through dlsym; see generic_dualmap_growth.c.  */
 typedef void *(*mmap_fn) (void *, size_t, int, int, int, off_t);
 static mmap_fn real_mmap;
 
@@ -40,6 +43,7 @@ mmap (void *addr, size_t length, int prot, int flags, int fd, off_t offset)
     real_mmap = (mmap_fn) dlsym (RTLD_NEXT, "mmap");
   return real_mmap (addr, length, prot, flags, fd, offset);
 }
+#endif
 
 static void
 handler (ffi_cif *cif __UNUSED__, void *resp, void **args __UNUSED__,
