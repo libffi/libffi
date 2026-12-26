@@ -560,7 +560,12 @@ pax_flags_check (void)
 #endif /* !defined(X86_WIN32) && !defined(X86_WIN64) */
 
 #if !defined FFI_MMAP_PAX
-# define is_mprotect_enabled() 0
+# if defined (__OpenBSD__)
+/* OpenBSD enforces W^X.  Use separate mappings from the start.  */
+#  define is_mprotect_enabled() 1
+# else
+#  define is_mprotect_enabled() 0
+# endif
 # define is_emutramp_enabled() 0
 #endif /* !defined FFI_MMAP_PAX */
 
